@@ -149,7 +149,7 @@ const ICONS = {
 };
 
 function iconButton(name, label, onclick) {
-  const b = button('', onclick, 'glass round');
+  const b = button('', onclick, 'round');
   b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
   b.ariaLabel = b.title = label;
   return b;
@@ -424,7 +424,10 @@ function render(keepScroll) {
   const tab = view === 'item' ? get(route.id).kind + 's' : view;
   for (const b of document.querySelectorAll('[data-go]')) b.setAttribute('aria-current', b.dataset.go === tab ? 'page' : 'false');
   const top = $('main').scrollTop;
-  $('page').replaceChildren(...views[view]().filter(Boolean));
+  const parts = views[view]().filter(Boolean);
+  const isBar = p => p.classList && p.classList.contains('topbar');
+  $('bar').replaceChildren(...parts.filter(isBar));
+  $('page').replaceChildren(...parts.filter(p => !isBar(p)));
   $('page').className = view;
   for (const t of $('page').querySelectorAll('textarea')) autosize(t);
   $('main').scrollTop = keepScroll === true ? top : 0;
