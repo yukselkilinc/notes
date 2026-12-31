@@ -198,7 +198,9 @@ function composeGoal() {
     section('', cells(dateCells('', v => draft.deadline = v), switchRow('Pin to Top', false, on => draft.focus = on))));
   d.replaceChildren(form);
   d.showModal();
-  title.focus();
+  // On touch screens, opening the keyboard while the sheet slides in pushes it out of view.
+  if (matchMedia('(pointer:fine)').matches) title.focus();
+  else d.focus();
 }
 
 function newNote() {
