@@ -2,7 +2,7 @@ const KEY = 'horizon.v1';
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
   const node = Object.assign(document.createElement(tag), props);
-  node.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+  node.append(...kids.flat(Infinity).filter(k => k !== null && k !== undefined && k !== false));
   return node;
 };
 const button = (textContent, onclick, className = 'btn') => el('button', { type: 'button', textContent, onclick, className });
@@ -143,23 +143,43 @@ function segmented(label, options, value, onpick) {
   return group;
 }
 
-function dateControl(value, onpick) {
-  const input = el('input', { type: 'date', value, ariaLabel: 'Due date' });
-  const options = [['No date', ''], ['In 1 week', after(7, 'days')], ['In 1 month', after(1, 'months')], ['In 3 months', after(3, 'months')], ['In 1 year', after(12, 'months')]];
-  const chips = el('div', { className: 'chips' });
+const ICONS = {
+  plus: 'M12 5v14M5 12h14',
+  back: 'M15 5l-7 7 7 7'
+};
+
+function iconButton(name, label, onclick) {
+  const b = button('', onclick, 'glass round');
+  b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
+  b.ariaLabel = b.title = label;
+  return b;
+}
+
+const section = (title, ...kids) => el('section', { className: 'group' }, title && el('h2', { textContent: title }), kids);
+const cells = (...kids) => el('div', { className: 'cells' }, kids);
+
+function switchRow(text, checked, onchange) {
+  const input = el('input', { type: 'checkbox', className: 'switch', checked, role: 'switch' });
+  input.onchange = () => onchange(input.checked);
+  return el('label', { className: 'cell' }, el('span', { textContent: text }), input);
+}
+
+function dateCells(value, onpick) {
+  const input = el('input', { type: 'date', value });
+  const options = [['None', ''], ['1 Week', after(7, 'days')], ['1 Month', after(1, 'months')], ['3 Months', after(3, 'months')], ['1 Year', after(12, 'months')]];
+  const chips = el('div', { className: 'cell chips', role: 'group', ariaLabel: 'Quick due dates' });
   const mark = () => [...chips.children].forEach((c, i) => c.setAttribute('aria-pressed', options[i][1] === input.value));
   const set = v => { input.value = v; mark(); onpick(v); };
   input.onchange = () => set(input.value);
   chips.append(...options.map(([text, v]) => button(text, () => set(v), 'chip')));
   mark();
-  return el('div', { className: 'datebox' }, chips, el('label', { className: 'pick' }, 'Or pick a date', input));
+  return [el('label', { className: 'cell' }, el('span', { textContent: 'Due Date' }), input), chips];
 }
 
 function composeGoal() {
   const d = $('composer');
   const draft = { deadline: '', focus: false };
-  const title = el('input', { className: 'big', id: 'goalName', placeholder: 'e.g. Run a 10 km race', required: true, maxLength: 200 });
-  const focus = el('input', { type: 'checkbox', onchange: () => draft.focus = focus.checked });
+  const title = el('input', { className: 'cell', placeholder: 'e.g. Run a 10 km race', ariaLabel: 'What do you want to achieve?', required: true, maxLength: 200 });
   const form = el('form', {
     onsubmit: e => {
       e.preventDefault();
@@ -173,13 +193,9 @@ function composeGoal() {
       openItem(n.id);
     }
   },
-    el('h2', { textContent: 'New goal' }),
-    el('label', { className: 'label', htmlFor: 'goalName', textContent: 'What do you want to achieve?' }),
-    title,
-    el('p', { className: 'label', textContent: 'When is it due? (optional)' }),
-    dateControl('', v => draft.deadline = v),
-    el('label', { className: 'check' }, focus, 'Pin to the top of my list'),
-    el('div', { className: 'actions' }, button('Cancel', () => d.close()), el('button', { className: 'btn solid', textContent: 'Create goal' })));
+    el('header', { className: 'sheetbar' }, button('Cancel', () => d.close()), el('h2', { textContent: 'New Goal' }), el('button', { className: 'btn solid', textContent: 'Add' })),
+    section('What Do You Want to Achieve?', cells(title)),
+    section('', cells(dateCells('', v => draft.deadline = v), switchRow('Pin to Top', false, on => draft.focus = on))));
   d.replaceChildren(form);
   d.showModal();
   title.focus();
@@ -193,9 +209,10 @@ function newNote() {
   if (title) title.focus();
 }
 
-const heading = (text, intro, action) => el('header', { className: 'head' }, el('div', {}, el('h1', { textContent: text }), el('p', { className: 'hint', textContent: intro })), action);
+const topbar = (...kids) => el('div', { className: 'topbar' }, kids);
+const heading = (text, intro) => el('header', { className: 'head' }, el('h1', { textContent: text }), el('p', { textContent: intro }));
 const emptyState = (title, text, action) => el('div', { className: 'empty' }, el('h2', { textContent: title }), text && el('p', { textContent: text }), action);
-const addButton = (text, run) => button('+ ' + text, run, 'btn solid add-new');
+const addBar = (label, run) => topbar(el('span'), iconButton('plus', label, run));
 
 function searchBox(label, draw) {
   return el('input', { type: 'search', id: 'search', placeholder: label, ariaLabel: label, value: query, oninput: e => { query = e.target.value.trim().toLowerCase(); draw(); } });
@@ -226,18 +243,18 @@ function goalRow(n) {
           el('span', { className: late ? 'due late' : soon ? 'due soon' : 'due', textContent: n.done ? 'Achieved' : dueText(n) }),
           p.total ? ` · ${p.done} of ${p.total} steps` : ''),
         p.total ? bar(p.pct) : null),
-      el('span', { className: 'chevron', textContent: '›', ariaHidden: 'true' })));
+      el('span', { className: 'chevron', ariaHidden: 'true' })));
 }
 
-const group = (title, items) => items.length ? el('section', { className: 'group' }, el('h2', { textContent: title }), el('ul', { className: 'list' }, items.map(goalRow))) : null;
+const group = (title, items) => items.length ? section(title, el('ul', { className: 'cells' }, items.map(goalRow))) : null;
 
 function welcome() {
-  const steps = [['Add a goal', 'Name something you want to achieve.'], ['Break it into steps', 'Open the goal and list small actions.'], ['Tick it off', 'Tap the circle when you are done.']];
+  const steps = [['Add a Goal', 'Name something you want to achieve.'], ['Break It Into Steps', 'Open the goal and list small actions.'], ['Tick It Off', 'Tap the circle when you are done.']];
   return el('div', { className: 'welcome' },
     el('h2', { textContent: 'Welcome to Horizon' }),
     el('p', { textContent: 'A calm place for your goals and notes. Here is how it works:' }),
     el('ol', {}, steps.map(([title, text]) => el('li', {}, el('b', { textContent: title }), el('span', { textContent: text })))),
-    button('Create my first goal', composeGoal, 'btn solid'));
+    button('Create My First Goal', composeGoal, 'btn solid'));
 }
 
 function goalsView() {
@@ -246,11 +263,11 @@ function goalsView() {
   const draw = () => {
     const every = goals();
     const open = every.filter(n => !n.done);
-    tabs.replaceChildren(segmented('Show', [['active', `To do (${open.length})`], ['done', `Achieved (${every.length - open.length})`]], goalTab, v => { goalTab = v; draw(); tabs.querySelector('[aria-pressed=true]').focus(); }));
+    tabs.replaceChildren(segmented('Show', [['active', `To Do (${open.length})`], ['done', `Achieved (${every.length - open.length})`]], goalTab, v => { goalTab = v; draw(); tabs.querySelector('[aria-pressed=true]').focus(); }));
     const all = (goalTab === 'done' ? every.filter(n => n.done).sort((a, b) => b.updated - a.updated) : open.sort(byDeadline)).filter(matches);
     let parts;
     if (!every.length) parts = [welcome()];
-    else if (!all.length) parts = [query ? emptyState('No matches', 'Try a different word.') : goalTab === 'done' ? emptyState('Nothing achieved yet', 'Goals you tick off will appear here.') : emptyState('All done!', 'Ready for the next one?', button('New goal', composeGoal, 'btn solid'))];
+    else if (!all.length) parts = [query ? emptyState('No Results', 'Try a different word.') : goalTab === 'done' ? emptyState('Nothing Achieved Yet', 'Goals you tick off will appear here.') : emptyState('All Done', 'Ready for the next one?', button('New Goal', composeGoal, 'btn solid'))];
     else if (query || goalTab === 'done') parts = [group(query ? 'Results' : 'Achieved', all)];
     else {
       const rest = all.filter(n => !n.focus);
@@ -258,34 +275,37 @@ function goalsView() {
       parts = [
         group('Pinned', all.filter(n => n.focus)),
         group('Overdue', rest.filter(n => n.deadline && days(n) < 0)),
-        group('Due this week', rest.filter(n => n.deadline && days(n) >= 0 && days(n) <= 7)),
+        group('Due This Week', rest.filter(n => n.deadline && days(n) >= 0 && days(n) <= 7)),
         group('Later', rest.filter(n => n.deadline && days(n) > 7)),
-        group('No due date', rest.filter(n => !n.deadline))
+        group('No Due Date', rest.filter(n => !n.deadline))
       ];
     }
     content.replaceChildren(...parts.filter(Boolean));
   };
   draw();
   return [
-    heading('Goals', 'The things you want to achieve.', goals().length ? addButton('New goal', composeGoal) : null),
+    goals().length ? addBar('New goal', composeGoal) : null,
+    heading('Goals', 'The things you want to achieve.'),
     goals().length ? el('div', { className: 'toolbar' }, tabs, searchBox('Search goals', draw)) : null,
     content
   ];
 }
 
 function notesView() {
-  const content = el('div', { className: 'cards' });
+  const content = el('div');
   const any = live().some(n => n.kind === 'note');
   const draw = () => {
     const all = live().filter(n => n.kind === 'note').filter(matches).sort((a, b) => b.updated - a.updated);
-    content.replaceChildren(...all.map(n => el('button', { type: 'button', className: 'card', onclick: () => openItem(n.id) },
-      el('b', { textContent: n.title || 'Untitled' }),
-      el('p', { textContent: n.body }),
-      el('small', { textContent: 'Edited ' + new Date(n.updated).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) }))));
-    if (!all.length) content.append(query ? emptyState('No matches', 'Try a different word.') : emptyState('No notes yet', 'Write down ideas, lists or anything you want to remember.', button('Write my first note', newNote, 'btn solid')));
+    const rows = all.map(n => el('li', { className: 'row note' }, el('button', { type: 'button', className: 'open', onclick: () => openItem(n.id) },
+      el('span', { className: 'grow' },
+        el('b', { textContent: n.title || 'Untitled' }),
+        el('small', { textContent: [new Date(n.updated).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), n.body.trim()].filter(Boolean).join('  ') })),
+      el('span', { className: 'chevron', ariaHidden: 'true' }))));
+    content.replaceChildren(all.length ? section('', el('ul', { className: 'cells' }, rows))
+      : query ? emptyState('No Results', 'Try a different word.') : emptyState('No Notes Yet', 'Write down ideas, lists or anything you want to remember.', button('Write My First Note', newNote, 'btn solid')));
   };
   draw();
-  return [heading('Notes', 'Ideas and things to remember.', any ? addButton('New note', newNote) : null), any ? el('div', { className: 'toolbar' }, searchBox('Search notes', draw)) : null, content];
+  return [any ? addBar('New note', newNote) : null, heading('Notes', 'Ideas and things to remember.'), any ? el('div', { className: 'toolbar' }, searchBox('Search notes', draw)) : null, content];
 }
 
 function autosize(t) {
@@ -300,12 +320,12 @@ function itemView(id) {
   const n = get(id);
   const goal = n.kind === 'goal';
   const list = goal ? 'goals' : 'notes';
-  const saved = el('span', { className: 'saved', role: 'status', textContent: 'Changes save automatically' });
+  const saved = el('span', { className: 'saved', role: 'status', textContent: 'Saves automatically' });
   const commit = () => {
     const item = get(id);
     item.updated = Date.now();
     save();
-    saved.textContent = 'Saved ✓';
+    saved.textContent = 'Saved';
   };
   const area = (key, props) => el('textarea', { ...props, value: n[key], rows: 1, oninput: e => {
     const t = e.target;
@@ -316,10 +336,9 @@ function itemView(id) {
   } });
   const title = area('title', { id: 'title', placeholder: goal ? 'Name this goal' : 'Note title', ariaLabel: 'Title', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); $('body').focus(); } } });
   const body = area('body', { id: 'body', placeholder: goal ? 'Why does it matter? What does done look like?' : 'Start writing…', ariaLabel: goal ? 'Notes about this goal' : 'Text' });
-  const card = (heading, ...kids) => el('section', { className: 'panel' }, heading && el('h2', { textContent: heading }), kids);
-  const parts = [el('header', { className: 'bar' }, button(goal ? '‹ All goals' : '‹ All notes', () => back(list), 'btn'), saved)];
-  if (n.deleted) parts.push(el('div', { className: 'banner' }, 'This is in the trash.', button('Restore', () => { get(id).deleted = 0; commit(); render(true); })));
-  if (!goal) parts.push(card('', title, body));
+  const parts = [topbar(iconButton('back', goal ? 'All goals' : 'All notes', () => back(list)), saved)];
+  if (n.deleted) parts.push(el('div', { className: 'banner' }, 'This is in the trash.', button('Restore', () => { get(id).deleted = 0; commit(); render(true); }, 'btn')));
+  if (!goal) parts.push(section('', cells(title, body)));
   else {
     const status = el('p', { className: 'status' });
     const drawStatus = () => {
@@ -327,9 +346,8 @@ function itemView(id) {
       status.textContent = g.done ? 'Achieved ✓' : dueText(g) + (g.deadline ? ` · ${pretty(g.deadline)}` : '');
     };
     drawStatus();
-    const focus = el('input', { type: 'checkbox', checked: !!n.focus, onchange: () => { setFocus(get(id), focus.checked); commit(); } });
-    const steps = el('ul', { className: 'steps' });
-    const summary = el('small');
+    const steps = el('ul', { className: 'cells steps' });
+    const summary = el('p', { className: 'footnote' });
     const track = el('div');
     const drawSteps = () => {
       const g = get(id);
@@ -339,11 +357,11 @@ function itemView(id) {
         return el('li', { className: s.done ? 'done' : '' }, box, text, Object.assign(button('✕', () => { get(id).steps.splice(i, 1); commit(); drawSteps(); }, 'btn ghost'), { ariaLabel: 'Remove step', title: 'Remove step' }));
       }));
       const p = progress(g);
-      summary.textContent = p.total ? `${p.done} of ${p.total} done` : 'Small actions that get you there.';
+      summary.textContent = p.total ? `${p.done} of ${p.total} done` : 'Break your goal into small actions.';
       track.replaceChildren(p.total ? bar(p.pct) : '');
     };
-    const stepInput = el('input', { placeholder: 'Add a step…', ariaLabel: 'New step', enterKeyHint: 'done' });
-    const addStep = el('form', { className: 'add', onsubmit: e => {
+    const stepInput = el('input', { placeholder: 'Add a Step', ariaLabel: 'New step', enterKeyHint: 'done' });
+    const addStep = el('form', { className: 'cell add', onsubmit: e => {
       e.preventDefault();
       const text = stepInput.value.trim();
       if (!text) return stepInput.focus();
@@ -351,18 +369,19 @@ function itemView(id) {
       stepInput.value = '';
       commit();
       drawSteps();
-    } }, stepInput, el('button', { className: 'btn', textContent: 'Add' }));
+    } }, stepInput, el('button', { className: 'btn plain', textContent: 'Add' }));
     drawSteps();
     parts.push(
-      card('', title, status, n.deleted ? null : button(n.done ? 'Reopen goal' : '✓ Mark as achieved', () => toggleDone(id), n.done ? 'btn wide' : 'btn solid wide')),
-      card('Steps', summary, track, steps, addStep),
-      card('Due date', dateControl(n.deadline, v => { get(id).deadline = v; commit(); drawStatus(); }), n.done ? null : el('label', { className: 'check' }, focus, 'Pin to the top of my list')),
-      card('Notes', body));
+      section('', cells(title, status)),
+      n.deleted ? '' : button(n.done ? 'Reopen Goal' : 'Mark as Achieved', () => toggleDone(id), n.done ? 'btn wide' : 'btn solid wide'),
+      section('Steps', el('div', { className: 'cells stack' }, track, steps, addStep), summary),
+      section('Schedule', cells(dateCells(n.deadline, v => { get(id).deadline = v; commit(); drawStatus(); }), n.done ? null : switchRow('Pin to Top', !!n.focus, on => { setFocus(get(id), on); commit(); }))),
+      section('Notes', cells(body)));
   }
-  if (!n.deleted) parts.push(el('footer', { className: 'actions' },
-    button('Share', () => share(get(id))),
-    goal ? button('Add to calendar', () => calendar(get(id))) : null,
-    button('Move to trash', () => trash(id), 'btn danger')));
+  if (!n.deleted) parts.push(section('', cells(
+    button('Share', () => share(get(id)), 'cell action'),
+    goal ? button('Add to Calendar', () => calendar(get(id)), 'cell action') : null,
+    button('Move to Trash', () => trash(id), 'cell action danger'))));
   return parts;
 }
 
@@ -379,19 +398,20 @@ function trash(id) {
 
 function settingsView() {
   const trashed = state.notes.filter(n => n.deleted).sort((a, b) => b.deleted - a.deleted);
-  const card = (title, ...kids) => el('section', { className: 'panel' }, el('h2', { textContent: title }), kids);
-  const hint = textContent => el('p', { className: 'hint', textContent });
+  const footnote = textContent => el('p', { className: 'footnote', textContent });
+  const keys = section('Keyboard Shortcuts', cells(el('p', { className: 'cell', textContent: 'G new goal · N new note · / search · Esc back' })));
+  keys.classList.add('keys');
   return [
     heading('Settings', 'Appearance, backups and deleted items.'),
-    card('Appearance', segmented('Appearance', [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']], state.prefs.theme, v => { state.prefs.theme = v; save(); applyTheme(); })),
-    card('Backup', hint('Your goals and notes are stored only on this device. Save a backup file now and then.'),
-      el('div', { className: 'actions' }, button('Save backup', exportAll), button('Restore from backup', () => $('importFile').click()))),
-    card('Trash', trashed.length ? el('ul', { className: 'list' }, trashed.map(n => el('li', { className: 'row' },
+    section('Appearance', cells(el('div', { className: 'cell' }, segmented('Appearance', [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']], state.prefs.theme, v => { state.prefs.theme = v; save(); applyTheme(); })))),
+    section('Backup', cells(button('Save Backup', exportAll, 'cell action'), button('Restore From Backup', () => $('importFile').click(), 'cell action')),
+      footnote('Your goals and notes are stored only on this device. Save a backup file now and then.')),
+    section('Trash', trashed.length ? el('ul', { className: 'cells' }, trashed.map(n => el('li', { className: 'row trashed' },
       el('span', { className: 'grow' }, el('b', { textContent: n.title || 'Untitled' }), el('small', { textContent: n.kind === 'goal' ? 'Goal' : 'Note' })),
-      button('Restore', () => { get(n.id).deleted = 0; save(); render(true); }),
-      button('Delete', () => { if (!confirm(`Delete “${n.title || 'Untitled'}” forever?`)) return; state.notes = state.notes.filter(x => x.id !== n.id); save(); render(true); }, 'btn danger'))))
-      : hint('The trash is empty.')),
-    el('section', { className: 'panel keys' }, el('h2', { textContent: 'Keyboard shortcuts' }), hint('G new goal · N new note · / search · Esc back'))
+      button('Restore', () => { get(n.id).deleted = 0; save(); render(true); }, 'btn plain'),
+      button('Delete', () => { if (!confirm(`Delete “${n.title || 'Untitled'}” forever?`)) return; state.notes = state.notes.filter(x => x.id !== n.id); save(); render(true); }, 'btn plain danger'))))
+      : footnote('The trash is empty.')),
+    keys
   ];
 }
 
@@ -443,7 +463,7 @@ function calendar(n) {
 function applyTheme() {
   const dark = state.prefs.theme === 'dark' || state.prefs.theme === 'auto' && darkPref.matches;
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  document.querySelector('meta[name=theme-color]').content = dark ? '#111114' : '#f5f4f1';
+  document.querySelector('meta[name=theme-color]').content = dark ? '#000000' : '#f2f2f7';
 }
 
 $('importFile').onchange = async e => {
