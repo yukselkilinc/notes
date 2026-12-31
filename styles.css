@@ -165,3 +165,16 @@ dialog[open]{animation:sheet-up .35s cubic-bezier(.2,.8,.2,1)}
 @media (prefers-reduced-transparency:reduce){#nav,#toast{background:var(--cell);-webkit-backdrop-filter:none;backdrop-filter:none}}
 @media (prefers-contrast:more){:root{--mute:#3c3c43;--sep:#8e8e93;--tint:#0040dd;--edge:#8e8e93}:root[data-theme=dark]{--mute:#d1d1d6;--sep:#8e8e93;--tint:#409cff;--on-tint:#000;--edge:#8e8e93}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* Folders */
+.row.folder .open{padding-left:8px}
+.tally{color:var(--mute)}
+.row:has(>.grip) .open{padding-right:4px}
+.grip{width:44px;height:44px;flex:none;display:grid;place-items:center;margin-right:4px;color:var(--mute);cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.grip svg{width:22px;height:22px}
+.row.lifted{background-color:var(--fill);background-image:none}
+.group>.cells+.cells{margin-top:10px}
+.picker{min-height:36px;max-width:60%;padding:4px 12px;border:0;border-radius:18px;background:var(--fill);color:var(--fg);font:inherit;-webkit-appearance:none;appearance:none;text-align:center;text-overflow:ellipsis;cursor:pointer}
+select.cell{border:0;background-color:transparent;color:var(--tint);font:inherit;-webkit-appearance:none;appearance:none;cursor:pointer}
+#page.folder h1{overflow-wrap:anywhere}
+#page.folder{padding-bottom:calc(120px + env(safe-area-inset-bottom))}

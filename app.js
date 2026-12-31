@@ -26,10 +26,16 @@ function clean(n) {
     focus: Number(n.focus) || 0,
     weight: Math.min(5, Math.max(0, Math.round(Number(n.weight) || 0))),
     done: !!n.done,
+    folder: typeof n.folder === 'string' ? n.folder : '',
+    order: Number(n.order) || 0,
     deleted: Number(n.deleted) || 0,
     created: Number(n.created) || Date.now(),
     updated: Number(n.updated) || Date.now()
   };
+}
+
+function cleanFolders(list) {
+  return (Array.isArray(list) ? list : []).filter(f => f && typeof f.id === 'string').map(f => ({ id: f.id, name: String(f.name || 'Untitled') }));
 }
 
 function load() {
@@ -38,18 +44,18 @@ function load() {
   try {
     raw = localStorage.getItem(KEY);
     const data = JSON.parse(raw);
-    if (data && Array.isArray(data.notes)) return { notes: data.notes.map(clean).filter(Boolean), prefs: { ...prefs, theme: data.theme || 'auto', ...data.prefs } };
+    if (data && Array.isArray(data.notes)) return { notes: data.notes.map(clean).filter(Boolean), folders: cleanFolders(data.folders), prefs: { ...prefs, theme: data.theme || 'auto', ...data.prefs } };
   } catch (e) {
     try { if (raw) localStorage.setItem(KEY + '.damaged', raw); } catch (_) {}
   }
-  return { notes: [], prefs };
+  return { notes: [], folders: [], prefs };
 }
 
 const isEmpty = n => n.kind === 'note' && !n.title.trim() && !n.body.trim();
 
 function save() {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ notes: state.notes.filter(n => !isEmpty(n)), prefs: state.prefs }));
+    localStorage.setItem(KEY, JSON.stringify({ notes: state.notes.filter(n => !isEmpty(n)), folders: state.folders, prefs: state.prefs }));
   } catch (e) {
     toast('Could not save on this device.', 'Save backup', exportAll);
   }
@@ -178,6 +184,7 @@ function dateCells(value, onpick) {
 
 function composeGoal() {
   const d = $('composer');
+  const folder = history.state.view === 'folder' ? history.state.id : '';
   const draft = { deadline: '', focus: false };
   const title = el('input', { className: 'cell', placeholder: 'e.g. Run a 10 km race', ariaLabel: 'What do you want to achieve?', required: true, maxLength: 200 });
   const form = el('form', {
@@ -185,7 +192,7 @@ function composeGoal() {
       e.preventDefault();
       const name = title.value.trim();
       if (!name) return title.focus();
-      const n = clean({ id: uid(), kind: 'goal', title: name, deadline: draft.deadline });
+      const n = clean({ id: uid(), kind: 'goal', title: name, deadline: draft.deadline, folder, order: Date.now() });
       state.notes.push(n);
       if (draft.focus) setFocus(n, true);
       save();
@@ -259,6 +266,138 @@ function welcome() {
     button('Create My First Goal', composeGoal, 'btn solid'));
 }
 
+const getFolder = id => state.folders.find(f => f.id === id);
+
+function askName(current) {
+  const name = prompt(current ? 'Rename folder' : 'Name your new folder', current || '');
+  return name && name.trim().slice(0, 60);
+}
+
+function createFolder() {
+  const name = askName();
+  if (!name) return null;
+  const folder = { id: uid(), name };
+  state.folders.push(folder);
+  save();
+  return folder;
+}
+
+// Rows are reordered by moving the neighbours, so the dragged row never leaves the page.
+function sortable(list, onsort) {
+  const commit = () => onsort([...list.children].map(li => li.dataset.id));
+  const step = (li, up) => {
+    const other = up ? li.previousElementSibling : li.nextElementSibling;
+    if (other) list.insertBefore(other, up ? li.nextSibling : li);
+    return !!other;
+  };
+  for (const li of list.children) {
+    const grip = button('', null, 'grip');
+    grip.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14M5 12h14M5 16h14"/></svg>';
+    grip.ariaLabel = `Reorder ${li.dataset.name}. Drag, or use the up and down arrow keys.`;
+    grip.onkeydown = e => {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      if (step(li, e.key === 'ArrowUp')) commit();
+    };
+    grip.onpointerdown = start => {
+      if (start.button || !start.isPrimary) return;
+      start.preventDefault();
+      li.classList.add('lifted');
+      const middle = el => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+      const move = e => {
+        if (e.pointerId !== start.pointerId) return;
+        while (li.previousElementSibling && e.clientY < middle(li.previousElementSibling)) step(li, true);
+        while (li.nextElementSibling && e.clientY > middle(li.nextElementSibling)) step(li, false);
+        const main = $('main'), box = main.getBoundingClientRect();
+        if (e.clientY < box.top + 40) main.scrollTop -= 12;
+        else if (e.clientY > box.bottom - 110) main.scrollTop += 12;
+      };
+      const stop = e => {
+        if (e.pointerId !== start.pointerId) return;
+        removeEventListener('pointermove', move);
+        removeEventListener('pointerup', stop);
+        removeEventListener('pointercancel', stop);
+        li.classList.remove('lifted');
+        commit();
+      };
+      addEventListener('pointermove', move);
+      addEventListener('pointerup', stop);
+      addEventListener('pointercancel', stop);
+    };
+    li.append(grip);
+  }
+  return list;
+}
+
+function foldersSection() {
+  const open = goals().filter(n => !n.done);
+  const list = el('ul', { className: 'cells' }, state.folders.map(f => {
+    const li = el('li', { className: 'row folder' }, el('button', { type: 'button', className: 'open', onclick: () => go({ view: 'folder', id: f.id }) },
+      el('span', { className: 'grow' }, el('b', { textContent: f.name })),
+      el('span', { className: 'tally', textContent: open.filter(n => n.folder === f.id).length }),
+      el('span', { className: 'chevron', ariaHidden: 'true' })));
+    Object.assign(li.dataset, { id: f.id, name: f.name });
+    return li;
+  }));
+  if (state.folders.length > 1) sortable(list, ids => { state.folders = ids.map(getFolder); save(); });
+  return section('Folders', state.folders.length ? list : null,
+    cells(button('New Folder', () => { if (createFolder()) render(true); }, 'cell action')));
+}
+
+function folderView(id) {
+  const folder = getFolder(id);
+  const inside = goals().filter(n => n.folder === id);
+  const open = inside.filter(n => !n.done).sort((a, b) => a.order - b.order || a.created - b.created);
+  const achieved = inside.filter(n => n.done).sort((a, b) => b.updated - a.updated);
+  const list = el('ul', { className: 'cells' }, open.map(n => {
+    const li = goalRow(n);
+    Object.assign(li.dataset, { id: n.id, name: n.title || 'Untitled' });
+    return li;
+  }));
+  if (open.length > 1) sortable(list, ids => { ids.forEach((goalId, i) => get(goalId).order = i + 1); save(); });
+  const others = goals().filter(n => !n.done && n.folder !== id).sort(byDeadline);
+  const picker = el('select', { className: 'cell action', ariaLabel: 'Add an existing goal', onchange: () => {
+    Object.assign(get(picker.value), { folder: id, order: Date.now(), updated: Date.now() });
+    save();
+    render(true);
+  } }, el('option', { value: '', textContent: 'Add Existing Goal…', disabled: true, selected: true }), others.map(n => el('option', { value: n.id, textContent: n.title || 'Untitled' })));
+  return [
+    topbar(iconButton('back', 'All goals', () => back('goals')), iconButton('plus', 'New goal', composeGoal)),
+    heading(folder.name, open.length > 1 ? 'Drag the handles to set your own order.' : 'Your goals in this folder.'),
+    open.length ? section('', list) : emptyState('No Goals Here', 'Tap + to create one, or add an existing goal below.'),
+    group('Achieved', achieved),
+    others.length ? section('', cells(picker)) : null,
+    section('', cells(
+      button('Rename Folder', () => { const name = askName(folder.name); if (name) { folder.name = name; save(); render(true); } }, 'cell action'),
+      button('Delete Folder', () => {
+        if (!confirm(`Delete the folder “${folder.name}”? Your goals will not be deleted.`)) return;
+        state.folders = state.folders.filter(f => f.id !== id);
+        for (const n of state.notes) if (n.folder === id) n.folder = '';
+        save();
+        back('goals');
+      }, 'cell action danger')))
+  ];
+}
+
+function folderRow(id, commit) {
+  const picker = el('select', { className: 'picker' });
+  const draw = () => {
+    const current = getFolder(get(id).folder) ? get(id).folder : '';
+    picker.replaceChildren(el('option', { value: '', textContent: 'None' }), ...state.folders.map(f => el('option', { value: f.id, textContent: f.name })), el('option', { value: '+', textContent: 'New Folder…' }));
+    picker.value = current;
+  };
+  picker.onchange = () => {
+    const folder = picker.value === '+' ? createFolder() : getFolder(picker.value);
+    if (folder || picker.value === '') {
+      Object.assign(get(id), { folder: folder ? folder.id : '', order: Date.now() });
+      commit();
+    }
+    draw();
+  };
+  draw();
+  return el('label', { className: 'cell' }, el('span', { textContent: 'Folder' }), picker);
+}
+
 function goalsView() {
   const content = el('div');
   const tabs = el('div');
@@ -282,6 +421,7 @@ function goalsView() {
         group('No Due Date', rest.filter(n => !n.deadline))
       ];
     }
+    if (goalTab === 'active' && !query && (every.length || state.folders.length)) parts.push(foldersSection());
     content.replaceChildren(...parts.filter(Boolean));
   };
   draw();
@@ -378,7 +518,8 @@ function itemView(id) {
       n.deleted ? '' : button(n.done ? 'Reopen Goal' : 'Mark as Achieved', () => toggleDone(id), n.done ? 'btn wide' : 'btn solid wide'),
       section('Steps', el('div', { className: 'cells stack' }, track, steps, addStep), summary),
       section('Schedule', cells(dateCells(n.deadline, v => { get(id).deadline = v; commit(); drawStatus(); }), n.done ? null : switchRow('Pin to Top', !!n.focus, on => { setFocus(get(id), on); commit(); }))),
-      section('Notes', cells(body)));
+      section('Notes', cells(body)),
+      section('', cells(folderRow(id, commit))));
   }
   if (!n.deleted) parts.push(section('', cells(
     button('Share', () => share(get(id)), 'cell action'),
@@ -422,8 +563,9 @@ function render(keepScroll) {
   state.notes = state.notes.filter(n => !isEmpty(n) || n.id === route.id);
   let view = route.view;
   if (view === 'item' && !get(route.id)) view = 'notes';
-  const views = { goals: goalsView, notes: notesView, settings: settingsView, item: () => itemView(route.id) };
-  const tab = view === 'item' ? get(route.id).kind + 's' : view;
+  if (view === 'folder' && !getFolder(route.id)) view = 'goals';
+  const views = { goals: goalsView, notes: notesView, settings: settingsView, item: () => itemView(route.id), folder: () => folderView(route.id) };
+  const tab = view === 'item' ? get(route.id).kind + 's' : view === 'folder' ? 'goals' : view;
   for (const b of document.querySelectorAll('[data-go]')) b.setAttribute('aria-current', b.dataset.go === tab ? 'page' : 'false');
   const top = $('main').scrollTop;
   const parts = views[view]().filter(Boolean);
@@ -502,7 +644,7 @@ function download(name, content, type) {
 }
 
 function exportAll() {
-  download(`horizon-backup-${iso(new Date())}.json`, JSON.stringify({ notes: state.notes.filter(n => !isEmpty(n)) }, null, 2), 'application/json');
+  download(`horizon-backup-${iso(new Date())}.json`, JSON.stringify({ notes: state.notes.filter(n => !isEmpty(n)), folders: state.folders }, null, 2), 'application/json');
 }
 
 async function share(n) {
@@ -537,7 +679,10 @@ $('importFile').onchange = async e => {
   if (!file) return;
   try {
     let count = 0;
-    for (const n of JSON.parse(await file.text()).notes.map(clean).filter(Boolean)) {
+    const data = JSON.parse(await file.text());
+    const incoming = data.notes.map(clean).filter(Boolean);
+    state.folders.push(...cleanFolders(data.folders).filter(f => !getFolder(f.id)));
+    for (const n of incoming) {
       const i = state.notes.findIndex(x => x.id === n.id);
       if (i < 0) state.notes.push(n);
       else if (n.updated > state.notes[i].updated) state.notes[i] = n;
@@ -558,7 +703,7 @@ addEventListener('popstate', () => { query = ''; if ($('composer').open) $('comp
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || $('composer').open) return;
   if (e.key === 'Escape') {
-    if (history.state.view === 'item') back('goals');
+    if (history.state.view === 'item' || history.state.view === 'folder') back('goals');
     return;
   }
   if (/INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
