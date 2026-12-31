@@ -428,7 +428,67 @@ function render(keepScroll) {
   $('page').className = view;
   for (const t of $('page').querySelectorAll('textarea')) autosize(t);
   $('main').scrollTop = keepScroll === true ? top : 0;
+  placePill();
 }
+
+const tabs = [...document.querySelectorAll('[data-go]')];
+let drag = null;
+
+function placePill() {
+  const tab = tabs.find(b => b.getAttribute('aria-current') === 'page');
+  if (!tab || drag && drag.moved) return;
+  Object.assign($('pill').style, { width: tab.offsetWidth + 'px', height: tab.offsetHeight + 'px', transform: `translate(${tab.offsetLeft}px,${tab.offsetTop}px)` });
+}
+
+function slidePill(e) {
+  const nav = $('nav');
+  const box = nav.getBoundingClientRect();
+  const across = tabs[0].offsetTop === tabs[tabs.length - 1].offsetTop;
+  const start = across ? 'offsetLeft' : 'offsetTop';
+  const size = across ? 'offsetWidth' : 'offsetHeight';
+  const point = across ? e.clientX - box.left : e.clientY - box.top + nav.scrollTop;
+  const at = Math.min(tabs[tabs.length - 1][start], Math.max(tabs[0][start], point - tabs[0][size] / 2));
+  $('pill').style.transform = across ? `translate(${at}px,${tabs[0].offsetTop}px)` : `translate(${tabs[0].offsetLeft}px,${at}px)`;
+  const middle = b => Math.abs(b[start] + b[size] / 2 - at - tabs[0][size] / 2);
+  drag.over = tabs.reduce((best, b) => middle(b) < middle(best) ? b : best);
+  for (const b of tabs) b.classList.toggle('over', b === drag.over);
+}
+
+function endDrag(pick) {
+  if (!drag) return;
+  const { moved, over } = drag;
+  drag = null;
+  $('nav').classList.remove('dragging');
+  for (const b of tabs) b.classList.remove('over');
+  if (moved && pick && over.getAttribute('aria-current') !== 'page') go({ view: over.dataset.go }, true);
+  else placePill();
+}
+
+$('nav').addEventListener('pointerdown', e => {
+  if (e.button || !e.isPrimary || !e.target.closest('[data-go]')) return;
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+});
+addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  if (!drag.moved) {
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+    drag.moved = true;
+    $('nav').setPointerCapture(e.pointerId);
+    $('nav').classList.add('dragging');
+  }
+  slidePill(e);
+});
+addEventListener('pointerup', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  if (drag.moved) {
+    const swallow = c => { c.stopPropagation(); c.preventDefault(); };
+    addEventListener('click', swallow, true);
+    setTimeout(() => removeEventListener('click', swallow, true));
+  }
+  endDrag(true);
+});
+addEventListener('pointercancel', () => endDrag(false));
+new ResizeObserver(placePill).observe($('nav'));
 
 function download(name, content, type) {
   const url = URL.createObjectURL(new Blob([content], { type }));
@@ -512,6 +572,7 @@ darkPref.addEventListener('change', applyTheme);
 applyTheme();
 history.replaceState({ view: 'goals', depth: 0 }, '');
 render();
+requestAnimationFrame(() => $('nav').classList.add('ready'));
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});

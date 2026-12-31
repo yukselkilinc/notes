@@ -17,12 +17,19 @@ svg{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-l
 
 /* Liquid Glass: navigation layer only */
 #nav,.glass,#toast{background:var(--glass);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);border:.5px solid var(--edge);box-shadow:0 6px 24px rgba(0,0,0,.12)}
+#nav{position:relative;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#pill{position:absolute;left:0;top:0;border-radius:30px;background:var(--fill);pointer-events:none}
+#nav.ready #pill{transition:transform .35s cubic-bezier(.3,1.25,.5,1)}
+#nav.dragging{cursor:grabbing}
+#nav.dragging #pill{transition:none;scale:1.06}
 #app{display:grid;grid-template-columns:250px minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:100dvh}
 #nav{display:flex;flex-direction:column;gap:2px;margin:10px 0 10px 10px;padding:18px 10px;border-radius:26px;overflow-y:auto}
 .brand{font-size:1.3rem;font-weight:700;padding:0 12px 14px}
-[data-go]{display:flex;align-items:center;gap:10px;min-height:44px;padding:8px 12px;border-radius:22px;flex:none}
+[data-go]{display:flex;align-items:center;gap:10px;min-height:44px;padding:8px 12px;border-radius:22px;flex:none;position:relative;touch-action:none}
+[data-go]:active{opacity:1}
 [data-go] svg{width:24px;height:24px;color:var(--tint)}
-[data-go][aria-current=page]{background:var(--fill);font-weight:600}
+[data-go][aria-current=page],#nav [data-go].over{font-weight:600}
+#nav.dragging [data-go]{cursor:grabbing}
 #main{overflow-y:auto;min-width:0}
 #page{max-width:720px;margin:0 auto;padding:env(safe-area-inset-top) 20px 60px}
 .topbar{position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;background:linear-gradient(var(--bg) 35%,transparent)}
@@ -137,6 +144,8 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
 [data-go]{flex:1;flex-direction:column;justify-content:center;gap:2px;font-size:.65rem;font-weight:500;min-height:54px;padding:4px;border-radius:30px}
 [data-go] svg{color:inherit}
 [data-go][aria-current=page]{color:var(--tint)}
+#nav.dragging [data-go]{color:var(--fg)}
+#nav.dragging [data-go].over{color:var(--tint)}
 #page{padding-inline:16px;padding-bottom:calc(120px + env(safe-area-inset-bottom))}
 #toast{bottom:calc(90px + env(safe-area-inset-bottom))}
 dialog{margin:auto auto max(6px,env(safe-area-inset-bottom));width:calc(100% - 12px)}
