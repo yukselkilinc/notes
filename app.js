@@ -26,7 +26,6 @@ function clean(n) {
     focus: Number(n.focus) || 0,
     weight: Math.min(5, Math.max(0, Math.round(Number(n.weight) || 0))),
     done: !!n.done,
-    pos: n.pos && Number.isFinite(n.pos.x) && Number.isFinite(n.pos.y) ? { x: n.pos.x, y: n.pos.y, z: Number(n.pos.z) || 0 } : null,
     deleted: Number(n.deleted) || 0,
     created: Number(n.created) || Date.now(),
     updated: Number(n.updated) || Date.now()
@@ -34,7 +33,7 @@ function clean(n) {
 }
 
 function load() {
-  const prefs = { theme: 'auto', sound: true, float: true };
+  const prefs = { theme: 'auto' };
   let raw = null;
   try {
     raw = localStorage.getItem(KEY);
@@ -52,7 +51,7 @@ function save() {
   try {
     localStorage.setItem(KEY, JSON.stringify({ notes: state.notes.filter(n => !isEmpty(n)), prefs: state.prefs }));
   } catch (e) {
-    toast('Could not save on this device.', 'Export', exportAll);
+    toast('Could not save on this device.', 'Save backup', exportAll);
   }
 }
 
@@ -71,12 +70,13 @@ const pretty = date => new Date(date + 'T12:00').toLocaleDateString(undefined, {
 const unit = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const byDeadline = (a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999') || b.updated - a.updated;
 
-function countdown(n) {
-  if (!n.deadline) return { num: '∞', label: 'no deadline', short: 'No date' };
+function dueText(n) {
+  if (!n.deadline) return 'No due date';
   const d = daysLeft(n.deadline);
-  if (d === 0) return { num: '0', label: 'days · due today', short: 'Today' };
-  if (d < 0) return { num: String(-d), label: `day${d === -1 ? '' : 's'} overdue`, short: `${unit(-d, 'day')} late` };
-  return { num: String(d), label: `day${d === 1 ? '' : 's'} left`, short: unit(d, 'day') };
+  if (d === 0) return 'Due today';
+  if (d === 1) return 'Due tomorrow';
+  if (d < 0) return `${unit(-d, 'day')} overdue`;
+  return `${d} days left`;
 }
 
 function after(amount, what) {
@@ -92,19 +92,13 @@ function after(amount, what) {
   return iso(d);
 }
 
-function focusGoals() {
-  const active = goals().filter(n => !n.done);
-  const chosen = active.filter(n => n.focus).sort(byDeadline).slice(0, 2);
-  return chosen.length ? chosen : active.filter(n => n.deadline).sort(byDeadline).slice(0, 1);
-}
-
 function setFocus(n, on) {
   if (!on) { n.focus = 0; return; }
   const others = goals().filter(x => x.focus && !x.done && x !== n).sort((a, b) => a.focus - b.focus);
   while (others.length > 1) {
     const bumped = others.shift();
     bumped.focus = 0;
-    toast(`Two goals fit in focus. “${bumped.title || 'Untitled'}” stepped back.`);
+    toast(`You can pin two goals. “${bumped.title || 'Untitled'}” was unpinned.`);
   }
   n.focus = Date.now();
 }
@@ -150,28 +144,28 @@ function segmented(label, options, value, onpick) {
 }
 
 function dateControl(value, onpick) {
-  const input = el('input', { type: 'date', value, ariaLabel: 'Deadline' });
+  const input = el('input', { type: 'date', value, ariaLabel: 'Due date' });
+  const options = [['No date', ''], ['In 1 week', after(7, 'days')], ['In 1 month', after(1, 'months')], ['In 3 months', after(3, 'months')], ['In 1 year', after(12, 'months')]];
   const chips = el('div', { className: 'chips' });
-  const set = v => { input.value = v; onpick(v); };
-  input.onchange = () => onpick(input.value);
-  chips.append(...[['1 week', 7, 'days'], ['1 month', 1, 'months'], ['3 months', 3, 'months'], ['1 year', 12, 'months']].map(([text, amount, what]) => button(text, () => set(after(amount, what)), 'chip')), button('No date', () => set(''), 'chip'));
-  return el('div', { className: 'datebox' }, input, chips);
+  const mark = () => [...chips.children].forEach((c, i) => c.setAttribute('aria-pressed', options[i][1] === input.value));
+  const set = v => { input.value = v; mark(); onpick(v); };
+  input.onchange = () => set(input.value);
+  chips.append(...options.map(([text, v]) => button(text, () => set(v), 'chip')));
+  mark();
+  return el('div', { className: 'datebox' }, chips, el('label', { className: 'pick' }, 'Or pick a date', input));
 }
-
-const field = (label, control) => el('div', { className: 'field' }, el('span', { textContent: label }), control);
-const weights = [0, 1, 2, 3, 4, 5].map(w => [w, String(w)]);
 
 function composeGoal() {
   const d = $('composer');
-  const draft = { deadline: '', weight: 0, focus: false };
-  const title = el('input', { className: 'big', placeholder: 'Your goal', ariaLabel: 'Goal', required: true, maxLength: 200 });
+  const draft = { deadline: '', focus: false };
+  const title = el('input', { className: 'big', id: 'goalName', placeholder: 'e.g. Run a 10 km race', required: true, maxLength: 200 });
   const focus = el('input', { type: 'checkbox', onchange: () => draft.focus = focus.checked });
   const form = el('form', {
     onsubmit: e => {
       e.preventDefault();
       const name = title.value.trim();
       if (!name) return title.focus();
-      const n = clean({ id: uid(), kind: 'goal', title: name, deadline: draft.deadline, weight: draft.weight });
+      const n = clean({ id: uid(), kind: 'goal', title: name, deadline: draft.deadline });
       state.notes.push(n);
       if (draft.focus) setFocus(n, true);
       save();
@@ -180,10 +174,11 @@ function composeGoal() {
     }
   },
     el('h2', { textContent: 'New goal' }),
+    el('label', { className: 'label', htmlFor: 'goalName', textContent: 'What do you want to achieve?' }),
     title,
-    field('Deadline', dateControl('', v => draft.deadline = v)),
-    field('Importance', segmented('Importance', weights, 0, v => draft.weight = v)),
-    el('label', { className: 'check' }, focus, 'Keep in focus'),
+    el('p', { className: 'label', textContent: 'When is it due? (optional)' }),
+    dateControl('', v => draft.deadline = v),
+    el('label', { className: 'check' }, focus, 'Pin to the top of my list'),
     el('div', { className: 'actions' }, button('Cancel', () => d.close()), el('button', { className: 'btn solid', textContent: 'Create goal' })));
   d.replaceChildren(form);
   d.showModal();
@@ -198,66 +193,99 @@ function newNote() {
   if (title) title.focus();
 }
 
-const heading = (text, ...tools) => el('header', { className: 'head' }, el('h1', { textContent: text }), el('div', { className: 'tools' }, tools));
-const emptyState = (text, action) => el('div', { className: 'empty' }, el('p', { textContent: text }), action);
+const heading = (text, intro, action) => el('header', { className: 'head' }, el('div', {}, el('h1', { textContent: text }), el('p', { className: 'hint', textContent: intro })), action);
+const emptyState = (title, text, action) => el('div', { className: 'empty' }, el('h2', { textContent: title }), text && el('p', { textContent: text }), action);
+const addButton = (text, run) => button('+ ' + text, run, 'btn solid add-new');
 
 function searchBox(label, draw) {
-  return el('input', { type: 'search', id: 'search', placeholder: label, ariaLabel: label, oninput: e => { query = e.target.value.trim().toLowerCase(); draw(); } });
+  return el('input', { type: 'search', id: 'search', placeholder: label, ariaLabel: label, value: query, oninput: e => { query = e.target.value.trim().toLowerCase(); draw(); } });
 }
 
 const matches = n => !query || [n.title, n.body, ...n.steps.map(s => s.text)].join(' ').toLowerCase().includes(query);
 
+function toggleDone(id) {
+  const n = get(id);
+  const before = { done: n.done, focus: n.focus };
+  Object.assign(n, { done: !n.done, focus: 0, updated: Date.now() });
+  save();
+  render(true);
+  toast(n.done ? 'Goal achieved. Well done!' : 'Goal reopened.', 'Undo', () => { Object.assign(get(id), before, { updated: Date.now() }); save(); render(true); });
+}
+
 function goalRow(n) {
   const p = progress(n);
-  const late = !n.done && n.deadline && daysLeft(n.deadline) <= 7;
-  return el('button', { className: 'row', onclick: () => openItem(n.id) },
-    el('span', { className: 'grow' },
-      el('b', { textContent: n.title || 'Untitled' }),
-      el('small', { textContent: [n.deadline ? pretty(n.deadline) : 'No deadline', p.total ? `${p.done} of ${p.total} steps` : ''].filter(Boolean).join(' · ') }),
-      p.total ? bar(p.pct) : null),
-    el('em', { className: late ? 'urgent' : '', textContent: n.done ? 'Achieved' : countdown(n).short }));
+  const late = !n.done && n.deadline && daysLeft(n.deadline) < 0;
+  const soon = !n.done && n.deadline && !late && daysLeft(n.deadline) <= 7;
+  const name = n.title || 'Untitled';
+  return el('li', { className: 'row' + (n.done ? ' done' : '') },
+    el('button', { type: 'button', className: 'tick', textContent: '✓', title: n.done ? 'Reopen' : 'Mark achieved', ariaLabel: `${n.done ? 'Reopen' : 'Mark achieved'}: ${name}`, onclick: () => toggleDone(n.id) }),
+    el('button', { type: 'button', className: 'open', onclick: () => openItem(n.id) },
+      el('span', { className: 'grow' },
+        el('b', { textContent: name }),
+        el('small', {},
+          el('span', { className: late ? 'due late' : soon ? 'due soon' : 'due', textContent: n.done ? 'Achieved' : dueText(n) }),
+          p.total ? ` · ${p.done} of ${p.total} steps` : ''),
+        p.total ? bar(p.pct) : null),
+      el('span', { className: 'chevron', textContent: '›', ariaHidden: 'true' })));
+}
+
+const group = (title, items) => items.length ? el('section', { className: 'group' }, el('h2', { textContent: title }), el('ul', { className: 'list' }, items.map(goalRow))) : null;
+
+function welcome() {
+  const steps = [['Add a goal', 'Name something you want to achieve.'], ['Break it into steps', 'Open the goal and list small actions.'], ['Tick it off', 'Tap the circle when you are done.']];
+  return el('div', { className: 'welcome' },
+    el('h2', { textContent: 'Welcome to Horizon' }),
+    el('p', { textContent: 'A calm place for your goals and notes. Here is how it works:' }),
+    el('ol', {}, steps.map(([title, text]) => el('li', {}, el('b', { textContent: title }), el('span', { textContent: text })))),
+    button('Create my first goal', composeGoal, 'btn solid'));
 }
 
 function goalsView() {
   const content = el('div');
+  const tabs = el('div');
   const draw = () => {
-    const all = goals().filter(n => goalTab === 'done' ? n.done : !n.done).filter(matches).sort(byDeadline);
-    const focus = goalTab === 'active' && !query ? focusGoals() : [];
-    const heroes = focus.map((n, i) => {
-      const c = countdown(n);
-      const p = progress(n);
-      return el('button', { className: 'hero' + (i ? ' second' : ''), onclick: () => openItem(n.id) },
-        el('small', { textContent: n.focus ? 'In focus' : 'Next deadline' }),
-        el('span', { className: 'num' }, el('b', { textContent: c.num }), el('span', { textContent: c.label })),
-        el('strong', { textContent: n.title || 'Untitled' }),
-        p.total ? bar(p.pct) : null);
-    });
-    const rest = all.filter(n => !focus.includes(n));
-    content.replaceChildren(
-      el('div', { className: 'heroes' }, heroes),
-      el('div', { className: 'list' }, rest.map(goalRow)),
-      all.length ? '' : query ? emptyState('Nothing matches.') : goalTab === 'done' ? emptyState('Achieved goals will rest here.') : emptyState('Start with one thing that matters.', button('New goal', composeGoal, 'btn solid')));
+    const every = goals();
+    const open = every.filter(n => !n.done);
+    tabs.replaceChildren(segmented('Show', [['active', `To do (${open.length})`], ['done', `Achieved (${every.length - open.length})`]], goalTab, v => { goalTab = v; draw(); tabs.querySelector('[aria-pressed=true]').focus(); }));
+    const all = (goalTab === 'done' ? every.filter(n => n.done).sort((a, b) => b.updated - a.updated) : open.sort(byDeadline)).filter(matches);
+    let parts;
+    if (!every.length) parts = [welcome()];
+    else if (!all.length) parts = [query ? emptyState('No matches', 'Try a different word.') : goalTab === 'done' ? emptyState('Nothing achieved yet', 'Goals you tick off will appear here.') : emptyState('All done!', 'Ready for the next one?', button('New goal', composeGoal, 'btn solid'))];
+    else if (query || goalTab === 'done') parts = [group(query ? 'Results' : 'Achieved', all)];
+    else {
+      const rest = all.filter(n => !n.focus);
+      const days = n => n.deadline ? daysLeft(n.deadline) : null;
+      parts = [
+        group('Pinned', all.filter(n => n.focus)),
+        group('Overdue', rest.filter(n => n.deadline && days(n) < 0)),
+        group('Due this week', rest.filter(n => n.deadline && days(n) >= 0 && days(n) <= 7)),
+        group('Later', rest.filter(n => n.deadline && days(n) > 7)),
+        group('No due date', rest.filter(n => !n.deadline))
+      ];
+    }
+    content.replaceChildren(...parts.filter(Boolean));
   };
   draw();
   return [
-    heading('Goals', button('New goal', composeGoal, 'btn solid')),
-    el('div', { className: 'toolbar' }, segmented('Show', [['active', 'Active'], ['done', 'Achieved']], goalTab, v => { goalTab = v; draw(); }), searchBox('Search goals', draw)),
+    heading('Goals', 'The things you want to achieve.', goals().length ? addButton('New goal', composeGoal) : null),
+    goals().length ? el('div', { className: 'toolbar' }, tabs, searchBox('Search goals', draw)) : null,
     content
   ];
 }
 
 function notesView() {
   const content = el('div', { className: 'cards' });
+  const any = live().some(n => n.kind === 'note');
   const draw = () => {
     const all = live().filter(n => n.kind === 'note').filter(matches).sort((a, b) => b.updated - a.updated);
-    content.replaceChildren(...all.map(n => el('button', { className: 'card', onclick: () => openItem(n.id) },
+    content.replaceChildren(...all.map(n => el('button', { type: 'button', className: 'card', onclick: () => openItem(n.id) },
       el('b', { textContent: n.title || 'Untitled' }),
       el('p', { textContent: n.body }),
-      el('small', { textContent: new Date(n.updated).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) }))));
-    if (!all.length) content.append(query ? emptyState('Nothing matches.') : emptyState('A quiet place for loose thoughts.', button('New note', newNote, 'btn solid')));
+      el('small', { textContent: 'Edited ' + new Date(n.updated).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) }))));
+    if (!all.length) content.append(query ? emptyState('No matches', 'Try a different word.') : emptyState('No notes yet', 'Write down ideas, lists or anything you want to remember.', button('Write my first note', newNote, 'btn solid')));
   };
   draw();
-  return [heading('Notes', button('New note', newNote, 'btn solid')), el('div', { className: 'toolbar' }, searchBox('Search notes', draw)), content];
+  return [heading('Notes', 'Ideas and things to remember.', any ? addButton('New note', newNote) : null), any ? el('div', { className: 'toolbar' }, searchBox('Search notes', draw)) : null, content];
 }
 
 function autosize(t) {
@@ -272,13 +300,12 @@ function itemView(id) {
   const n = get(id);
   const goal = n.kind === 'goal';
   const list = goal ? 'goals' : 'notes';
-  const saved = el('span', { className: 'saved', role: 'status' });
+  const saved = el('span', { className: 'saved', role: 'status', textContent: 'Changes save automatically' });
   const commit = () => {
     const item = get(id);
     item.updated = Date.now();
     save();
-    saved.textContent = 'Saved';
-    renderSide();
+    saved.textContent = 'Saved ✓';
   };
   const area = (key, props) => el('textarea', { ...props, value: n[key], rows: 1, oninput: e => {
     const t = e.target;
@@ -287,58 +314,55 @@ function itemView(id) {
     autosize(t);
     commit();
   } });
-  const title = area('title', { id: 'title', placeholder: goal ? 'Name this goal' : 'Title', ariaLabel: 'Title', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); $('body').focus(); } } });
-  const body = area('body', { id: 'body', placeholder: goal ? 'Why does it matter? What does done look like?' : 'Write…', ariaLabel: 'Text' });
-  const parts = [el('header', { className: 'head slim' }, button(goal ? '‹ Goals' : '‹ Notes', () => back(list), 'btn ghost'), saved)];
-  if (n.deleted) parts.push(el('div', { className: 'banner' }, 'This is in the trash.', button('Restore', () => { get(id).deleted = 0; commit(); render(); })));
-  if (!goal) parts.push(title, body);
+  const title = area('title', { id: 'title', placeholder: goal ? 'Name this goal' : 'Note title', ariaLabel: 'Title', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); $('body').focus(); } } });
+  const body = area('body', { id: 'body', placeholder: goal ? 'Why does it matter? What does done look like?' : 'Start writing…', ariaLabel: goal ? 'Notes about this goal' : 'Text' });
+  const card = (heading, ...kids) => el('section', { className: 'panel' }, heading && el('h2', { textContent: heading }), kids);
+  const parts = [el('header', { className: 'bar' }, button(goal ? '‹ All goals' : '‹ All notes', () => back(list), 'btn'), saved)];
+  if (n.deleted) parts.push(el('div', { className: 'banner' }, 'This is in the trash.', button('Restore', () => { get(id).deleted = 0; commit(); render(true); })));
+  if (!goal) parts.push(card('', title, body));
   else {
-    const count = el('p', { className: 'count' });
-    const drawCount = () => {
+    const status = el('p', { className: 'status' });
+    const drawStatus = () => {
       const g = get(id);
-      const c = countdown(g);
-      count.textContent = g.done ? 'Achieved ✓' : g.deadline ? `${c.num} ${c.label}` : 'No deadline yet';
+      status.textContent = g.done ? 'Achieved ✓' : dueText(g) + (g.deadline ? ` · ${pretty(g.deadline)}` : '');
     };
-    drawCount();
-    const focus = el('input', { type: 'checkbox', checked: !!n.focus, disabled: n.done, onchange: () => { setFocus(get(id), focus.checked); commit(); } });
+    drawStatus();
+    const focus = el('input', { type: 'checkbox', checked: !!n.focus, onchange: () => { setFocus(get(id), focus.checked); commit(); } });
     const steps = el('ul', { className: 'steps' });
     const summary = el('small');
     const track = el('div');
     const drawSteps = () => {
       const g = get(id);
       steps.replaceChildren(...g.steps.map((s, i) => {
-        const box = el('input', { type: 'checkbox', checked: s.done, ariaLabel: 'Done', onchange: () => { get(id).steps[i].done = box.checked; commit(); drawSteps(); steps.children[i].firstChild.focus(); } });
+        const box = el('input', { type: 'checkbox', checked: s.done, ariaLabel: 'Step done', onchange: () => { get(id).steps[i].done = box.checked; commit(); drawSteps(); steps.children[i].firstChild.focus(); } });
         const text = el('input', { type: 'text', value: s.text, ariaLabel: 'Step', oninput: () => { get(id).steps[i].text = text.value; commit(); }, onkeydown: e => { if (e.key === 'Enter') stepInput.focus(); } });
-        return el('li', { className: s.done ? 'done' : '' }, box, text, Object.assign(button('✕', () => { get(id).steps.splice(i, 1); commit(); drawSteps(); }, 'btn ghost'), { ariaLabel: 'Remove step' }));
+        return el('li', { className: s.done ? 'done' : '' }, box, text, Object.assign(button('✕', () => { get(id).steps.splice(i, 1); commit(); drawSteps(); }, 'btn ghost'), { ariaLabel: 'Remove step', title: 'Remove step' }));
       }));
       const p = progress(g);
-      summary.textContent = p.total ? `${p.done} of ${p.total}` : '';
+      summary.textContent = p.total ? `${p.done} of ${p.total} done` : 'Small actions that get you there.';
       track.replaceChildren(p.total ? bar(p.pct) : '');
     };
-    const stepInput = el('input', { placeholder: 'Add a step and press Enter', ariaLabel: 'New step', enterKeyHint: 'done' });
+    const stepInput = el('input', { placeholder: 'Add a step…', ariaLabel: 'New step', enterKeyHint: 'done' });
     const addStep = el('form', { className: 'add', onsubmit: e => {
       e.preventDefault();
       const text = stepInput.value.trim();
-      if (!text) return;
+      if (!text) return stepInput.focus();
       get(id).steps.push({ text, done: false });
       stepInput.value = '';
       commit();
       drawSteps();
     } }, stepInput, el('button', { className: 'btn', textContent: 'Add' }));
     drawSteps();
-    parts.push(count, title,
-      el('div', { className: 'panel' },
-        field('Deadline', dateControl(n.deadline, v => { get(id).deadline = v; commit(); drawCount(); })),
-        field('Importance', segmented('Importance', weights, n.weight, v => { get(id).weight = v; commit(); })),
-        el('label', { className: 'check' }, focus, 'Keep in focus')),
-      el('section', {}, el('div', { className: 'between' }, el('h2', { textContent: 'Steps' }), summary), track, steps, addStep),
-      el('section', {}, el('h2', { textContent: 'Thoughts' }), body));
+    parts.push(
+      card('', title, status, n.deleted ? null : button(n.done ? 'Reopen goal' : '✓ Mark as achieved', () => toggleDone(id), n.done ? 'btn wide' : 'btn solid wide')),
+      card('Steps', summary, track, steps, addStep),
+      card('Due date', dateControl(n.deadline, v => { get(id).deadline = v; commit(); drawStatus(); }), n.done ? null : el('label', { className: 'check' }, focus, 'Pin to the top of my list')),
+      card('Notes', body));
   }
   if (!n.deleted) parts.push(el('footer', { className: 'actions' },
-    goal ? button(n.done ? 'Reopen goal' : 'Mark achieved', () => { const g = get(id); g.done = !g.done; g.focus = 0; commit(); render(); }, 'btn solid') : null,
     button('Share', () => share(get(id))),
     goal ? button('Add to calendar', () => calendar(get(id))) : null,
-    button('Move to trash', () => trash(id), 'btn ghost')));
+    button('Move to trash', () => trash(id), 'btn danger')));
   return parts;
 }
 
@@ -350,52 +374,40 @@ function trash(id) {
   n.focus = 0;
   save();
   back(n.kind === 'goal' ? 'goals' : 'notes');
-  toast('Moved to trash.', 'Undo', () => { const x = get(id); x.deleted = 0; x.focus = focus; save(); render(); });
+  toast('Moved to trash.', 'Undo', () => { const x = get(id); x.deleted = 0; x.focus = focus; save(); render(true); });
 }
 
 function settingsView() {
   const trashed = state.notes.filter(n => n.deleted).sort((a, b) => b.deleted - a.deleted);
-  const set = (key, value) => { state.prefs[key] = value; save(); applyTheme(); };
-  const onOff = [[true, 'On'], [false, 'Off']];
+  const card = (title, ...kids) => el('section', { className: 'panel' }, el('h2', { textContent: title }), kids);
+  const hint = textContent => el('p', { className: 'hint', textContent });
   return [
-    heading('Settings'),
-    el('div', { className: 'panel' },
-      field('Appearance', segmented('Appearance', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], state.prefs.theme, v => set('theme', v))),
-      field('Map sounds', segmented('Map sounds', onOff, state.prefs.sound, v => set('sound', v))),
-      field('Floating motion', segmented('Floating motion', onOff, state.prefs.float, v => set('float', v)))),
-    el('section', {}, el('h2', { textContent: 'Your data' }), el('p', { className: 'hint', textContent: 'Everything stays on this device. Keep a backup now and then.' }),
-      el('div', { className: 'actions' }, button('Export backup', exportAll), button('Import backup', () => $('importFile').click()))),
-    el('section', {}, el('h2', { textContent: 'Trash' }),
-      trashed.length ? el('div', { className: 'list' }, trashed.map(n => el('div', { className: 'row' },
-        el('span', { className: 'grow' }, el('b', { textContent: n.title || 'Untitled' }), el('small', { textContent: n.kind === 'goal' ? 'Goal' : 'Note' })),
-        button('Restore', () => { get(n.id).deleted = 0; save(); render(); }),
-        button('Delete', () => { if (!confirm(`Delete “${n.title || 'Untitled'}” forever?`)) return; state.notes = state.notes.filter(x => x.id !== n.id); save(); render(); }, 'btn ghost'))))
-        : el('p', { className: 'hint', textContent: 'The trash is empty.' })),
-    el('section', { className: 'keys' }, el('h2', { textContent: 'Keyboard' }), el('p', { className: 'hint', textContent: 'G new goal · N new note · M map · / search · Esc back' }))
+    heading('Settings', 'Appearance, backups and deleted items.'),
+    card('Appearance', segmented('Appearance', [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']], state.prefs.theme, v => { state.prefs.theme = v; save(); applyTheme(); })),
+    card('Backup', hint('Your goals and notes are stored only on this device. Save a backup file now and then.'),
+      el('div', { className: 'actions' }, button('Save backup', exportAll), button('Restore from backup', () => $('importFile').click()))),
+    card('Trash', trashed.length ? el('ul', { className: 'list' }, trashed.map(n => el('li', { className: 'row' },
+      el('span', { className: 'grow' }, el('b', { textContent: n.title || 'Untitled' }), el('small', { textContent: n.kind === 'goal' ? 'Goal' : 'Note' })),
+      button('Restore', () => { get(n.id).deleted = 0; save(); render(true); }),
+      button('Delete', () => { if (!confirm(`Delete “${n.title || 'Untitled'}” forever?`)) return; state.notes = state.notes.filter(x => x.id !== n.id); save(); render(true); }, 'btn danger'))))
+      : hint('The trash is empty.')),
+    el('section', { className: 'panel keys' }, el('h2', { textContent: 'Keyboard shortcuts' }), hint('G new goal · N new note · / search · Esc back'))
   ];
 }
 
-function renderSide() {
-  $('pinned').replaceChildren(...focusGoals().map((n, i) => el('button', { className: 'pin' + (i ? ' second' : ''), onclick: () => openItem(n.id) },
-    el('b', { textContent: countdown(n).num }), el('span', { textContent: n.title || 'Untitled' }))));
-}
-
-function render() {
+function render(keepScroll) {
   const route = history.state;
-  if (route.view === 'map') return showMap();
-  hideMap();
   state.notes = state.notes.filter(n => !isEmpty(n) || n.id === route.id);
   let view = route.view;
   if (view === 'item' && !get(route.id)) view = 'notes';
   const views = { goals: goalsView, notes: notesView, settings: settingsView, item: () => itemView(route.id) };
   const tab = view === 'item' ? get(route.id).kind + 's' : view;
   for (const b of document.querySelectorAll('[data-go]')) b.setAttribute('aria-current', b.dataset.go === tab ? 'page' : 'false');
-  $('app').dataset.view = view;
+  const top = $('main').scrollTop;
   $('page').replaceChildren(...views[view]().filter(Boolean));
   $('page').className = view;
-  renderSide();
   for (const t of $('page').querySelectorAll('textarea')) autosize(t);
-  $('main').scrollTop = 0;
+  $('main').scrollTop = keepScroll === true ? top : 0;
 }
 
 function download(name, content, type) {
@@ -409,7 +421,7 @@ function exportAll() {
 }
 
 async function share(n) {
-  const text = [n.title, n.deadline ? `Deadline: ${pretty(n.deadline)}` : '', n.body, n.steps.map(s => `${s.done ? '☑' : '☐'} ${s.text}`).join('\n')].filter(Boolean).join('\n\n');
+  const text = [n.title, n.deadline ? `Due date: ${pretty(n.deadline)}` : '', n.body, n.steps.map(s => `${s.done ? '☑' : '☐'} ${s.text}`).join('\n')].filter(Boolean).join('\n\n');
   try {
     if (navigator.share) await navigator.share({ title: n.title, text });
     else { await navigator.clipboard.writeText(text); toast('Copied to clipboard.'); }
@@ -419,7 +431,7 @@ async function share(n) {
 }
 
 function calendar(n) {
-  if (!n.deadline) return toast('Choose a deadline first.');
+  if (!n.deadline) return toast('Choose a due date first.');
   const esc = s => s.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
   const next = new Date(n.deadline + 'T12:00');
   next.setDate(next.getDate() + 1);
@@ -431,7 +443,7 @@ function calendar(n) {
 function applyTheme() {
   const dark = state.prefs.theme === 'dark' || state.prefs.theme === 'auto' && darkPref.matches;
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  document.querySelector('meta[name=theme-color]').content = dark ? '#0b0b0b' : '#ffffff';
+  document.querySelector('meta[name=theme-color]').content = dark ? '#111114' : '#f5f4f1';
 }
 
 $('importFile').onchange = async e => {
@@ -455,40 +467,31 @@ $('importFile').onchange = async e => {
   }
 };
 
-for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => b.dataset.go === 'map' ? go({ view: 'map' }) : go({ view: b.dataset.go }, true);
+for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => go({ view: b.dataset.go }, true);
 $('composer').onclick = e => { if (e.target === $('composer')) $('composer').close(); };
 addEventListener('popstate', () => { query = ''; if ($('composer').open) $('composer').close(); render(); });
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || $('composer').open) return;
-  const view = history.state.view;
-  const a = document.activeElement;
   if (e.key === 'Escape') {
-    if (view === 'map' || view === 'item') back('goals');
+    if (history.state.view === 'item') back('goals');
     return;
   }
-  if (/INPUT|TEXTAREA/.test(a.tagName) || view === 'map') return;
-  const key = e.key.toLowerCase();
-  const run = { g: composeGoal, n: newNote, m: () => go({ view: 'map' }), '/': () => $('search') && $('search').focus() }[key];
+  if (/INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  const run = { g: composeGoal, n: newNote, '/': () => $('search') && $('search').focus() }[e.key.toLowerCase()];
   if (run) { e.preventDefault(); run(); }
 });
 addEventListener('storage', e => {
   if (e.key !== KEY) return;
   state = load();
   applyTheme();
-  if (!document.hasFocus()) render();
+  if (!document.hasFocus()) render(true);
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && history.state.view !== 'item') render(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && history.state.view !== 'item') render(true); });
 darkPref.addEventListener('change', applyTheme);
 
-$('mapClose').onclick = () => history.back();
-$('mapTidy').onclick = tidy;
-addEventListener('resize', () => { keepSpots(); renderMap(); });
-addEventListener('pagehide', keepSpots);
 applyTheme();
 history.replaceState({ view: 'goals', depth: 0 }, '');
-const newest = state.notes.filter(n => !n.deleted).sort((a, b) => b.updated - a.updated)[0];
-if (newest) go({ view: 'item', id: newest.id });
-else render();
+render();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
