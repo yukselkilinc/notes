@@ -1121,6 +1121,14 @@ function sortable(holder, onDrop) {
   }
 }
 
+// An iPhone app opened from the Home Screen reports its visible area as ending one
+// home-indicator height too high while the keyboard is up, so the search bar takes that back.
+const inset = el('div', { ariaHidden: 'true' });
+inset.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;height:env(safe-area-inset-bottom,0px)';
+document.body.append(inset);
+const homeScreenPhone = navigator.standalone === true && /iPhone/.test(navigator.userAgent);
+let homeInset = 0;
+
 // Keeps the search bar sitting on top of the on-screen keyboard.
 function placeDock() {
   const view = window.visualViewport;
@@ -1129,7 +1137,11 @@ function placeDock() {
   // Where the visible area ends: above the keyboard and any bar iOS puts on it.
   if (view) document.documentElement.style.setProperty('--view-bottom', view.offsetTop + view.height + 'px');
   document.body.classList.toggle('keyboard', covered > 80);
+  // Remembered from before the keyboard opens, as iOS may report none while it is up.
+  homeInset = Math.max(inset.offsetHeight, covered > 80 ? homeInset : 0);
+  document.documentElement.style.setProperty('--slip', (homeScreenPhone ? homeInset : 0) + 'px');
 }
+placeDock();
 if (window.visualViewport) for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, placeDock);
 
 // While searching, nothing scrolls and only the search bar, X and found items answer.
