@@ -1169,26 +1169,30 @@ function placeDock() {
 placeDock();
 if (window.visualViewport) for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, placeDock);
 
-// While searching, only the list scrolls. A tap on a found item opens it; a tap anywhere
-// else, apart from the search bar and "Hide", ends the search.
+// While searching, nothing scrolls. A tap on a found item opens it; any other touch,
+// apart from the search bar and "Hide", ends the search.
 // The touch that starts a search (on the menu) mustn't count as one that ends it.
 let began = false;
 addEventListener('pointerdown', () => began = searching, true);
 const held = e => began && searching && !e.target.closest?.('#dock, #toast');
 const found = e => e.target.closest?.('#page li[data-name] .open, .found-done button');
-const scrollsList = e => $('main').contains(e.target) && $('main').scrollHeight > $('main').clientHeight;
 const endSearch = () => { leaveModes(); render(true); };
 let touched = null, swiped = false;
 addEventListener('touchstart', e => { touched = e.touches[0]; swiped = false; }, { passive: true });
-for (const type of ['touchmove', 'wheel']) addEventListener(type, e => {
-  const t = e.touches?.[0];
-  if (t && touched && Math.hypot(t.clientX - touched.clientX, t.clientY - touched.clientY) > 10) swiped = true;
-  if (searching && !scrollsList(e)) e.preventDefault(); // the page itself never moves
+addEventListener('touchmove', e => {
+  if (!searching) return;
+  const t = e.touches[0];
+  if (touched && Math.hypot(t.clientX - touched.clientX, t.clientY - touched.clientY) > 10) swiped = true;
+  e.preventDefault();
+}, { passive: false });
+addEventListener('wheel', e => {
+  if (!searching) return;
+  e.preventDefault();
+  if (!e.target.closest?.('#dock, #toast')) endSearch();
 }, { passive: false });
 for (const type of ['touchend', 'mousedown']) addEventListener(type, e => {
-  if (type === 'touchend' && swiped) return; // leave a flick its momentum
-  if (!held(e) || found(e)) return;
-  e.preventDefault(); // keeps the keyboard up through a scroll, and stops a second click
+  if (!held(e) || (found(e) && !(type === 'touchend' && swiped))) return; // a swipe opens nothing
+  e.preventDefault(); // no second click on whatever the closing search uncovers
   if (type === 'touchend') endSearch();
 }, { passive: false });
 addEventListener('click', e => {

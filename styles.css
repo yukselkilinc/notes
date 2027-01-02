@@ -250,7 +250,7 @@ input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:d
 #dock{position:fixed;z-index:6;left:0;right:0;bottom:calc(var(--keyboard,0px) + max(12px,env(safe-area-inset-bottom)));pointer-events:none}
 body.keyboard #dock{top:calc(var(--view-bottom) - 56px);bottom:auto}
 body.searching #app{pointer-events:none}
-body.searching #main{pointer-events:auto;overscroll-behavior:contain}
+body.searching #main{pointer-events:auto;overflow:hidden}
 body.searching #page{pointer-events:none;padding-top:calc(10px + env(safe-area-inset-top))}
 /* The page starts where the top bar was, and fits what the keyboard leaves visible */
 body.searching #bar{display:none}
