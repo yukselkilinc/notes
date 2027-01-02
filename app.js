@@ -17,7 +17,6 @@ let editing = false;
 let searching = false;
 let hideAchieved = false;
 const selected = new Set();
-const VERSION = 26; // matches the cache name in sw.js
 const PIN_LIMIT = 5;
 
 function clean(n) {
@@ -324,7 +323,7 @@ function stepRemover(id, step, gone) {
       clearTimeout(pending.timer);
       removing.delete(step);
     } else {
-      const next = { since: performance.now(), gone };
+      const next = { id, since: performance.now(), gone };
       next.timer = setTimeout(() => {
         removing.delete(step);
         const goal = get(id), at = goal?.steps.indexOf(step) ?? -1;
@@ -929,7 +928,7 @@ function itemView(id) {
       drawSummary();
     };
     const stepInput = el('input', { placeholder: 'Add a Step', ariaLabel: 'New step', enterKeyHint: 'done' });
-    const addStep = el('form', { className: 'cell add', onsubmit: e => {
+    const addStep = el('form', { className: 'cell add add-step', onsubmit: e => {
       e.preventDefault();
       const text = stepInput.value.trim();
       if (!text) return stepInput.focus();
@@ -969,8 +968,6 @@ function trash(id) {
 function settingsView() {
   const trashed = state.notes.filter(n => n.deleted).sort((a, b) => b.deleted - a.deleted);
   const footnote = textContent => el('p', { className: 'footnote', textContent });
-  const keys = section('Keyboard Shortcuts', cells(el('p', { className: 'cell', textContent: 'G new goal · N new note · / search · Esc back' })));
-  keys.classList.add('keys');
   return [
     heading('Settings', 'Appearance, backups and deleted items.'),
     section('Appearance', cells(el('div', { className: 'cell' }, segmented('Appearance', [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']], state.prefs.theme, v => { state.prefs.theme = v; save(); applyTheme(); })))),
@@ -980,15 +977,18 @@ function settingsView() {
       el('span', { className: 'grow' }, el('b', { textContent: n.title || 'Untitled' }), el('small', { textContent: n.kind === 'goal' ? 'Goal' : 'Note' })),
       button('Restore', () => { get(n.id).deleted = 0; save(); render(true); }, 'btn plain'),
       button('Delete', () => { if (!confirm(`Delete “${n.title || 'Untitled'}” forever?`)) return; state.notes = state.notes.filter(x => x.id !== n.id); save(); render(true); }, 'btn plain danger'))))
-      : footnote('The trash is empty.')),
-    footnote(`Version ${VERSION}`),
-    keys
+      : footnote('The trash is empty.'))
   ];
 }
 
 function render(keepScroll) {
   const route = history.state;
   if (lifted) lifted.cancel();
+  // Leaving a goal keeps any step that was still waiting to be removed.
+  for (const [step, pending] of removing) if (route.view !== 'item' || route.id !== pending.id) {
+    clearTimeout(pending.timer);
+    removing.delete(step);
+  }
   state.notes = state.notes.filter(n => !isEmpty(n) || n.id === route.id);
   let view = route.view;
   if (view === 'item' && !get(route.id)) view = 'notes';
@@ -1436,17 +1436,6 @@ $('drawer').onpointerdown = e => pressMenu(e, false);
 $('drawer').oncancel = e => { e.preventDefault(); closeDrawer(); };
 addEventListener('resize', closeDrawer);
 addEventListener('popstate', () => { leaveModes(); for (const id of ['composer', 'drawer']) if ($(id).open) $(id).close(); render(); });
-addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || $('composer').open || $('drawer').open) return;
-  if (e.key === 'Escape') {
-    if (editing || searching) { leaveModes(); return render(true); }
-    if (history.state.view === 'item' || history.state.view === 'folder') back('goals');
-    return;
-  }
-  if (/INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
-  const run = { g: composeGoal, n: newNote, '/': () => { if (!['goals', 'notes', 'folder'].includes(history.state.view)) return; leaveModes(); searching = true; render(); $('search').focus({ preventScroll: true }); } }[e.key.toLowerCase()];
-  if (run) { e.preventDefault(); run(); }
-});
 addEventListener('storage', e => {
   if (e.key !== KEY) return;
   state = load();
