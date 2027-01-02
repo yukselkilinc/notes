@@ -253,7 +253,7 @@ const emptyState = (title, text, action) => el('div', { className: 'empty' }, el
 // A search field like iOS's own: dictation while empty, a clear button once there is text.
 function searchBox(label, draw) {
   const input = el('input', { type: 'search', id: 'search', placeholder: 'Search', ariaLabel: label, value: query, enterKeyHint: 'search', autocomplete: 'off',
-    oninput: e => { query = e.target.value.trim().toLowerCase(); document.body.classList.toggle('typed', !!query); draw(); },
+    oninput: e => { query = e.target.value.trim().toLowerCase(); document.body.classList.toggle('typed', !!query); draw(); $('main').scrollTop = 0; },
     onkeydown: e => { if (e.key === 'Enter') e.target.blur(); } });
   const write = text => { input.value = text; input.dispatchEvent(new Event('input')); };
   const clear = button('', () => { write(''); input.focus(); }, 'clear');
@@ -366,7 +366,7 @@ function openDrawer(kind, anchor) {
       const shown = document.querySelector('.folders');
       if (shown) shown.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }),
-    item('search', 'Search', () => { searching = true; render(); $('search').focus(); })));
+    item('search', 'Search', () => { searching = true; render(); $('search').focus({ preventScroll: true }); })));
   // The menu grows out of the corner of the bar and covers both of its buttons.
   const at = anchor.parentElement.lastElementChild.getBoundingClientRect();
   d.classList.remove('closing');
@@ -1135,7 +1135,10 @@ function placeDock() {
   const covered = view ? Math.max(0, document.documentElement.clientHeight - view.height - view.offsetTop) : 0;
   document.documentElement.style.setProperty('--keyboard', covered + 'px');
   // Where the visible area ends: above the keyboard and any bar iOS puts on it.
-  if (view) document.documentElement.style.setProperty('--view-bottom', view.offsetTop + view.height + 'px');
+  if (view) {
+    document.documentElement.style.setProperty('--view-top', view.offsetTop + 'px');
+    document.documentElement.style.setProperty('--view-bottom', view.offsetTop + view.height + 'px');
+  }
   document.body.classList.toggle('keyboard', covered > 80);
   // Remembered from before the keyboard opens, as iOS may report none while it is up.
   homeInset = Math.max(inset.offsetHeight, covered > 80 ? homeInset : 0);
@@ -1144,11 +1147,19 @@ function placeDock() {
 placeDock();
 if (window.visualViewport) for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, placeDock);
 
-// While searching, nothing scrolls and only the search bar, X and found items answer.
+// While searching, only the list scrolls, and only the search bar, X and found items answer.
 const held = e => searching && !e.target.closest?.('#dock');
 const found = e => document.body.classList.contains('typed') && e.target.closest?.('#page li[data-name] .open');
-for (const type of ['touchmove', 'wheel']) addEventListener(type, e => { if (searching) e.preventDefault(); }, { passive: false });
+const scrollsList = e => $('main').contains(e.target) && $('main').scrollHeight > $('main').clientHeight;
+let touched = null, swiped = false;
+addEventListener('touchstart', e => { touched = e.touches[0]; swiped = false; }, { passive: true });
+for (const type of ['touchmove', 'wheel']) addEventListener(type, e => {
+  const t = e.touches?.[0];
+  if (t && touched && Math.hypot(t.clientX - touched.clientX, t.clientY - touched.clientY) > 10) swiped = true;
+  if (searching && !scrollsList(e)) e.preventDefault(); // the page itself never moves
+}, { passive: false });
 for (const type of ['touchend', 'mousedown']) addEventListener(type, e => {
+  if (type === 'touchend' && swiped) return; // leave a flick its momentum
   if (held(e) && !found(e)) e.preventDefault(); // keeps the keyboard up
 }, { passive: false });
 
@@ -1285,7 +1296,7 @@ addEventListener('keydown', e => {
     return;
   }
   if (/INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
-  const run = { g: composeGoal, n: newNote, '/': () => { if (!['goals', 'notes', 'folder'].includes(history.state.view)) return; leaveModes(); searching = true; render(); $('search').focus(); } }[e.key.toLowerCase()];
+  const run = { g: composeGoal, n: newNote, '/': () => { if (!['goals', 'notes', 'folder'].includes(history.state.view)) return; leaveModes(); searching = true; render(); $('search').focus({ preventScroll: true }); } }[e.key.toLowerCase()];
   if (run) { e.preventDefault(); run(); }
 });
 addEventListener('storage', e => {
