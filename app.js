@@ -15,6 +15,7 @@ let goalTab = 'active';
 let toastTimer = 0;
 let editing = false;
 let searching = false;
+let hideAchieved = false;
 const selected = new Set();
 const PIN_LIMIT = 5;
 
@@ -253,7 +254,7 @@ const emptyState = (title, text, action) => el('div', { className: 'empty' }, el
 // A search field like iOS's own: dictation while empty, a clear button once there is text.
 function searchBox(label, draw) {
   const input = el('input', { type: 'search', id: 'search', placeholder: 'Search', ariaLabel: label, value: query, enterKeyHint: 'search', autocomplete: 'off',
-    oninput: e => { query = e.target.value.trim().toLowerCase(); document.body.classList.toggle('typed', !!query); draw(); $('main').scrollTop = 0; },
+    oninput: e => { query = e.target.value.trim().toLowerCase(); draw(); $('main').scrollTop = 0; },
     onkeydown: e => { if (e.key === 'Enter') e.target.blur(); },
     onfocus: holdHigh });
   const write = text => { input.value = text; input.dispatchEvent(new Event('input')); };
@@ -304,6 +305,13 @@ function searchRow(label, draw) {
   return el('div', { className: 'search-row' }, searchBox(label, draw), iconButton('close', 'Cancel search', () => { leaveModes(); render(true); }));
 }
 
+function achievedStrip(count, draw) {
+  if (!searching || !count) return null;
+  const toggle = button(hideAchieved ? 'Show' : 'Hide', () => { hideAchieved = !hideAchieved; draw(); }, '');
+  toggle.onmousedown = e => e.preventDefault(); // keeps the keyboard up
+  return el('div', { className: 'found-done' }, el('span', { textContent: `${count} Achieved` }), toggle);
+}
+
 const matches = n => !query || [n.title, n.body, ...n.steps.map(s => s.text)].join(' ').toLowerCase().includes(query);
 
 function toggleDone(id) {
@@ -338,6 +346,7 @@ function createFolder(kind) {
 }
 
 function leaveModes() {
+  hideAchieved = false;
   stopDictation();
   editing = false;
   searching = false;
@@ -700,7 +709,7 @@ function folderView(id) {
     });
     const none = shown.length || achieved.length ? null : query ? emptyState('No Results', 'Try a different word.')
       : emptyState(goal ? 'No Goals Here' : 'No Notes Here', `Tap + to create one, or add an existing ${kind} below.`);
-    content.replaceChildren(...[none, holder, group('Achieved', achieved, 'done', true)].filter(Boolean));
+    content.replaceChildren(...[achievedStrip(achieved.length, draw), none, holder, searching && hideAchieved ? null : group('Achieved', achieved, 'done', true)].filter(Boolean));
   };
   draw();
   const others = (goal ? goals().filter(n => !n.done).sort(byDate) : notes().sort(byNote)).filter(n => n.folder !== id);
@@ -772,7 +781,10 @@ function goalsView() {
     let parts;
     if (!every.length) parts = [welcome()];
     else if (!all.length) parts = [query ? emptyState('No Results', 'Try a different word.') : goalTab === 'done' ? emptyState('Nothing Achieved Yet', 'Goals you tick off will appear here.') : emptyState('All Done', 'Ready for the next one?', button('New Goal', composeGoal, 'btn solid'))];
-    else if (searching || goalTab === 'done') parts = [group(searching ? 'Results' : 'Achieved', all, 'done')];
+    else if (searching) {
+      const shown = hideAchieved ? all.filter(n => !n.done) : all;
+      parts = [achievedStrip(all.filter(n => n.done).length, draw), shown.length ? group('Results', shown, 'done') : null];
+    } else if (goalTab === 'done') parts = [group('Achieved', all, 'done')];
     else {
       const holder = el('div', { className: 'dated' }, datedGroups(all));
       if (editing) sortable(holder, dropGoal);
@@ -941,7 +953,6 @@ function render(keepScroll) {
   $('page').replaceChildren(...parts.filter(p => !has(p, 'topbar') && !has(p, 'search-row')));
   const wasSearching = document.body.classList.contains('searching');
   document.body.classList.toggle('searching', searching);
-  document.body.classList.toggle('typed', searching && !!query);
   if (wasSearching && !searching) window.scrollTo(0, 0);
   $('page').className = view;
   for (const t of $('page').querySelectorAll('textarea')) autosize(t);
@@ -1157,10 +1168,15 @@ function placeDock() {
 placeDock();
 if (window.visualViewport) for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, placeDock);
 
-// While searching, only the list scrolls, and only the search bar, X and found items answer.
-const held = e => searching && !e.target.closest?.('#dock');
-const found = e => document.body.classList.contains('typed') && e.target.closest?.('#page li[data-name] .open');
+// While searching, only the list scrolls. A tap on a found item opens it; a tap anywhere
+// else, apart from the search bar and "Hide", ends the search.
+// The touch that starts a search (on the menu) mustn't count as one that ends it.
+let began = false;
+addEventListener('pointerdown', () => began = searching, true);
+const held = e => began && searching && !e.target.closest?.('#dock, #toast');
+const found = e => e.target.closest?.('#page li[data-name] .open, .found-done button');
 const scrollsList = e => $('main').contains(e.target) && $('main').scrollHeight > $('main').clientHeight;
+const endSearch = () => { leaveModes(); render(true); };
 let touched = null, swiped = false;
 addEventListener('touchstart', e => { touched = e.touches[0]; swiped = false; }, { passive: true });
 for (const type of ['touchmove', 'wheel']) addEventListener(type, e => {
@@ -1170,8 +1186,16 @@ for (const type of ['touchmove', 'wheel']) addEventListener(type, e => {
 }, { passive: false });
 for (const type of ['touchend', 'mousedown']) addEventListener(type, e => {
   if (type === 'touchend' && swiped) return; // leave a flick its momentum
-  if (held(e) && !found(e)) e.preventDefault(); // keeps the keyboard up
+  if (!held(e) || found(e)) return;
+  e.preventDefault(); // keeps the keyboard up through a scroll, and stops a second click
+  if (type === 'touchend') endSearch();
 }, { passive: false });
+addEventListener('click', e => {
+  if (!e.detail || !held(e) || found(e)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  endSearch();
+}, true);
 
 const tabs = [...document.querySelectorAll('[data-go]')];
 let drag = null;
