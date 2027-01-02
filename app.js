@@ -302,11 +302,13 @@ function openDrawer(kind, anchor) {
   const key = kind === 'goal' ? 'showGoalFolders' : 'showNoteFolders';
   const inFolder = history.state.view === 'folder';
   const item = (name, text, run) => {
-    const b = button('', () => { d.close(); run(); }, 'cell action');
+    // Fingers and the mouse are handled by the slide gesture; this click is the keyboard's.
+    const b = button('', e => { if (!e.detail) pick(b); }, 'cell action');
+    b.run = run;
     b.append(icon(name), el('span', { textContent: text }));
     return b;
   };
-  d.replaceChildren(cells(
+  d.replaceChildren(el('span', { id: 'lens' }), cells(
     item('pencil', 'Edit', () => { leaveModes(); editing = true; render(true); }),
     inFolder ? null : item(state.prefs[key] ? 'eyeOff' : 'eye', state.prefs[key] ? 'Hide Folders' : 'Show Folders', () => {
       leaveModes();
@@ -318,13 +320,117 @@ function openDrawer(kind, anchor) {
       if (shown) shown.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }),
     item('search', 'Search', () => { searching = true; render(); $('search').focus(); })));
-  // The menu grows out of the button that opened it.
-  const at = anchor.getBoundingClientRect();
+  // The menu grows out of the corner of the bar and covers both of its buttons.
+  const at = anchor.parentElement.lastElementChild.getBoundingClientRect();
   d.classList.remove('closing');
+  jelly.rest();
   Object.assign(d.style, { top: at.top + 'px', right: document.documentElement.clientWidth - at.right + 'px' });
   d.showModal();
   d.focus();
 }
+
+function pick(item) {
+  $('drawer').close();
+  item.run();
+}
+
+// The menu gives when the finger is pulled past either end, more below than above, and springs back.
+const jelly = {
+  pos: 0, speed: 0, aim: 0, flick: 0, frame: 0,
+  pull(y, vy) {
+    const d = $('drawer');
+    const give = (far, limit) => limit * (1 - 1 / (far * .55 / limit + 1));
+    const under = y - d.offsetTop - d.offsetHeight, over = d.offsetTop - y;
+    this.aim = under > 0 ? give(under, 90) : over > 0 ? -give(over, 24) : 0;
+    this.flick = this.aim ? Math.max(-9, Math.min(30, vy * 18)) : 0;
+    this.run();
+  },
+  release() { this.aim = this.flick = 0; this.run(); },
+  rest() {
+    cancelAnimationFrame(this.frame);
+    this.pos = this.speed = this.aim = this.flick = this.frame = 0;
+    $('drawer').style.transform = '';
+  },
+  run() {
+    if (this.frame || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const step = () => {
+      const d = $('drawer');
+      this.speed = (this.speed + (this.aim + this.flick - this.pos) * .2) * .7;
+      this.pos += this.speed;
+      this.flick *= .85;
+      if (!d.open || (!this.aim && Math.abs(this.pos) < .1 && Math.abs(this.speed) < .1)) return this.rest();
+      const far = Math.abs(this.pos), grow = far * .5 / d.offsetHeight;
+      const move = this.pos * .4 - (this.pos < 0 ? far * .5 : 0);
+      d.style.transform = `translateY(${move}px) scale(${1 - grow * .25}, ${1 + grow})`;
+      this.frame = requestAnimationFrame(step);
+    };
+    this.frame = requestAnimationFrame(step);
+  }
+};
+
+// One continuous gesture: press "…", slide onto an item, lift.
+let press = null;
+
+function pressMenu(e, opening) {
+  if (e.button) return;
+  e.preventDefault();
+  press = { id: e.pointerId, x: e.clientX, y: e.clientY, lastY: e.clientY, time: e.timeStamp, moved: false, opening, item: null, run: null };
+  if (!opening) glideLens(e);
+}
+
+function glideLens(e) {
+  const d = $('drawer'), lens = $('lens');
+  const item = document.elementFromPoint(e.clientX, e.clientY)?.closest('#drawer .cell') || null;
+  press.item = item;
+  for (const b of d.querySelectorAll('.cell')) b.classList.toggle('hot', b === item);
+  lens.classList.toggle('on', !!item);
+  if (!item) return;
+  let top = 0, left = 0;
+  for (let n = item; n && n !== d; n = n.offsetParent) { top += n.offsetTop; left += n.offsetLeft; }
+  Object.assign(lens.style, { width: item.offsetWidth + 'px', height: item.offsetHeight + 'px', transform: `translate(${left}px, ${top}px)` });
+}
+
+addEventListener('pointermove', e => {
+  if (!press || e.pointerId !== press.id) return;
+  if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) press.moved = true;
+  if (!press.moved) return;
+  const vy = (e.clientY - press.lastY) / Math.max(8, e.timeStamp - press.time);
+  press.lastY = e.clientY;
+  press.time = e.timeStamp;
+  glideLens(e);
+  jelly.pull(e.clientY, vy);
+});
+
+function liftMenu(e) {
+  if (!press || e.pointerId !== press.id) return;
+  const d = $('drawer'), { item, moved, opening } = press;
+  jelly.release();
+  let run = null;
+  if (e.type === 'pointerup' && (moved || !opening)) {
+    const r = d.getBoundingClientRect();
+    const outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    if (item) run = () => pick(item);
+    else if (!opening && !moved && outside) run = closeDrawer;
+  }
+  if (!item || !run) { $('lens')?.classList.remove('on'); for (const b of d.querySelectorAll('.cell')) b.classList.remove('hot'); }
+  // A finger finishes in "touchend", which iOS needs in order to raise the keyboard.
+  if (e.pointerType === 'touch' && e.type === 'pointerup') press.run = run;
+  else { press = null; run?.(); }
+}
+addEventListener('pointerup', liftMenu);
+addEventListener('pointercancel', liftMenu);
+
+addEventListener('touchend', e => {
+  if (!press) return;
+  e.preventDefault(); // no second, synthetic click on whatever is underneath
+  const { run } = press;
+  press = null;
+  run?.();
+}, { passive: false });
+
+addEventListener('click', e => {
+  if (e.detail && $('drawer').contains(e.target)) { e.stopPropagation(); e.preventDefault(); }
+}, true);
 
 function closeDrawer() {
   const d = $('drawer');
@@ -344,7 +450,13 @@ function listBar(kind, { backTo, add, any }) {
     left.append(bin);
     right.append(button('Done', () => { leaveModes(); render(true); }, 'pill'));
   } else if (any) {
-    right.append(iconButton('more', 'More options', e => openDrawer(kind, e.currentTarget)), iconButton('plus', kind === 'goal' ? 'New goal' : 'New note', add));
+    const more = iconButton('more', 'More options', e => { if (!e.detail) openDrawer(kind, e.currentTarget); });
+    more.onpointerdown = e => {
+      if (e.button) return;
+      openDrawer(kind, more);
+      pressMenu(e, true);
+    };
+    right.append(more, iconButton('plus', kind === 'goal' ? 'New goal' : 'New note', add));
   }
   return left.childElementCount || right.childElementCount ? topbar(left, right) : null;
 }
@@ -1083,7 +1195,7 @@ $('importFile').onchange = async e => {
 
 for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => go({ view: b.dataset.go }, true);
 $('composer').onclick = e => { if (e.target === $('composer')) $('composer').close(); };
-$('drawer').onclick = e => { if (e.target === $('drawer')) closeDrawer(); };
+$('drawer').onpointerdown = e => pressMenu(e, false);
 $('drawer').oncancel = e => { e.preventDefault(); closeDrawer(); };
 addEventListener('resize', closeDrawer);
 addEventListener('popstate', () => { leaveModes(); for (const id of ['composer', 'drawer']) if ($(id).open) $(id).close(); render(); });
