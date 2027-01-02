@@ -154,6 +154,7 @@ function segmented(label, options, value, onpick) {
 const ICONS = {
   plus: 'M12 5v14M5 12h14',
   back: 'M15 5l-7 7 7 7',
+  close: 'M6 6l12 12M18 6L6 18',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
   pencil: 'M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3',
@@ -253,7 +254,7 @@ function searchBox(label, draw) {
 }
 
 function searchRow(label, draw) {
-  return el('div', { className: 'search-row' }, searchBox(label, draw), button('Cancel', () => { leaveModes(); render(); }, 'btn plain'));
+  return el('div', { className: 'search-row' }, searchBox(label, draw), iconButton('close', 'Cancel search', () => { leaveModes(); render(true); }));
 }
 
 const matches = n => !query || [n.title, n.body, ...n.steps.map(s => s.text)].join(' ').toLowerCase().includes(query);
@@ -764,9 +765,13 @@ function render(keepScroll) {
   for (const b of document.querySelectorAll('[data-go]')) b.setAttribute('aria-current', b.dataset.go === tab ? 'page' : 'false');
   const top = $('main').scrollTop;
   const parts = views[view]().filter(Boolean);
-  const isBar = p => p.classList && p.classList.contains('topbar');
-  $('bar').replaceChildren(...parts.filter(isBar));
-  $('page').replaceChildren(...parts.filter(p => !isBar(p)));
+  const has = (p, name) => p.classList && p.classList.contains(name);
+  $('bar').replaceChildren(...parts.filter(p => has(p, 'topbar')));
+  $('dock').replaceChildren(...parts.filter(p => has(p, 'search-row')));
+  $('page').replaceChildren(...parts.filter(p => !has(p, 'topbar') && !has(p, 'search-row')));
+  const wasSearching = document.body.classList.contains('searching');
+  document.body.classList.toggle('searching', searching);
+  if (wasSearching && !searching) window.scrollTo(0, 0);
   $('page').className = view;
   for (const t of $('page').querySelectorAll('textarea')) autosize(t);
   $('main').scrollTop = keepScroll === true ? top : 0;
@@ -947,6 +952,15 @@ function sortable(holder, onDrop) {
     };
   }
 }
+
+// Keeps the search bar sitting on top of the on-screen keyboard.
+function placeDock() {
+  const view = window.visualViewport;
+  const covered = view ? Math.max(0, document.documentElement.clientHeight - view.height - view.offsetTop) : 0;
+  document.documentElement.style.setProperty('--keyboard', covered + 'px');
+  document.body.classList.toggle('keyboard', covered > 80);
+}
+if (window.visualViewport) for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, placeDock);
 
 const tabs = [...document.querySelectorAll('[data-go]')];
 let drag = null;

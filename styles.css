@@ -207,9 +207,6 @@ select.cell{border:0;background-color:transparent;color:var(--tint);font:inherit
 #drawer .cell{gap:14px;min-height:46px;padding:8px 14px;color:var(--fg)}
 #drawer .cell:active{background-color:var(--fill);opacity:1}
 #drawer svg{width:21px;height:21px;flex:none}
-.search-row{display:flex;gap:6px;margin-bottom:12px}
-.search-row input{flex:1;min-width:0}
-
 /* Edit mode */
 .priority .seg{width:auto;flex:0 1 220px}
 .tick.select[aria-pressed=false]{color:transparent}
@@ -241,3 +238,22 @@ ul.drop[data-group=none]:empty::after{content:"Drag here to remove the date";col
 /* Keep tab labels legible on the clear bar */
 @media (max-width:760px){[data-go]{text-shadow:0 0 1px var(--bg),0 0 2px var(--bg)}[data-go] svg{filter:drop-shadow(0 0 1px var(--bg))}}
 @media (prefers-reduced-transparency:reduce){#drawer{background:var(--cell);-webkit-backdrop-filter:none;backdrop-filter:none}}
+
+/* No accidental text selection; typing fields still allow it */
+body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+
+/* Search floats just above the keyboard, over a dimmed page */
+#scrim{display:none;position:fixed;inset:0;z-index:4;background:rgba(0,0,0,.32);pointer-events:none}
+:root[data-theme=dark] #scrim{background:rgba(0,0,0,.5)}
+body.searching #scrim{display:block}
+#dock{position:fixed;z-index:6;left:0;right:0;bottom:calc(var(--keyboard,0px) + max(12px,env(safe-area-inset-bottom)));pointer-events:none}
+body.keyboard #dock{bottom:calc(var(--keyboard) + 8px)}
+.search-row{display:flex;gap:10px;align-items:center;max-width:560px;margin:0 auto;padding:0 16px;pointer-events:auto}
+.search-row input{flex:1;min-width:0;min-height:48px;border-radius:24px}
+.search-row input[type=search]{background-color:var(--glass)}
+.search-row input,.search-row .round{-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);border:.5px solid var(--edge);box-shadow:0 6px 24px rgba(0,0,0,.18)}
+.search-row .round{width:48px;height:48px;background:var(--glass)}
+body.searching #page{padding-bottom:calc(var(--keyboard,0px) + 140px)}
+body.searching #nav{visibility:hidden}
+@media (prefers-reduced-transparency:reduce){.search-row input[type=search],.search-row .round{background-color:var(--cell);-webkit-backdrop-filter:none;backdrop-filter:none}}
