@@ -250,7 +250,8 @@ const topbar = (...kids) => el('div', { className: 'topbar' }, kids);
 const heading = (text, intro) => el('header', { className: 'head' }, el('h1', { textContent: text }), el('p', { textContent: intro }));
 const emptyState = (title, text, action) => el('div', { className: 'empty' }, el('h2', { textContent: title }), text && el('p', { textContent: text }), action);
 function searchBox(label, draw) {
-  return el('input', { type: 'search', id: 'search', placeholder: label, ariaLabel: label, value: query, oninput: e => { query = e.target.value.trim().toLowerCase(); draw(); } });
+  return el('input', { type: 'search', id: 'search', placeholder: label, ariaLabel: label, value: query, oninput: e => { query = e.target.value.trim().toLowerCase(); document.body.classList.toggle('typed', !!query); draw(); },
+    onpointerdown: e => e.target.animate([{ scale: 1 }, { scale: 1.03 }, { scale: 1 }], { duration: 260, easing: 'ease-out' }) });
 }
 
 function searchRow(label, draw) {
@@ -339,10 +340,11 @@ const jelly = {
   pos: 0, speed: 0, aim: 0, flick: 0, frame: 0,
   pull(y, vy) {
     const d = $('drawer');
-    const give = (far, limit) => limit * (1 - 1 / (far * .55 / limit + 1));
-    const under = y - d.offsetTop - d.offsetHeight, over = d.offsetTop - y;
-    this.aim = under > 0 ? give(under, 90) : over > 0 ? -give(over, 24) : 0;
-    this.flick = this.aim ? Math.max(-9, Math.min(30, vy * 18)) : 0;
+    const give = (far, limit) => limit * (1 - 1 / (far * .3 / limit + 1));
+    // Nothing gives until the finger is past the edge. There is little room above, so less slack there.
+    const under = y - d.offsetTop - d.offsetHeight - 24, over = d.offsetTop - y - 2;
+    this.aim = under > 0 ? give(under, 40) : over > 0 ? -give(over, 10) : 0;
+    this.flick = this.aim ? Math.max(-2, Math.min(6, vy * 4)) : 0;
     this.run();
   },
   release() { this.aim = this.flick = 0; this.run(); },
@@ -355,12 +357,12 @@ const jelly = {
     if (this.frame || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const step = () => {
       const d = $('drawer');
-      this.speed = (this.speed + (this.aim + this.flick - this.pos) * .2) * .7;
+      this.speed = (this.speed + (this.aim + this.flick - this.pos) * .14) * .72;
       this.pos += this.speed;
       this.flick *= .85;
       if (!d.open || (!this.aim && Math.abs(this.pos) < .1 && Math.abs(this.speed) < .1)) return this.rest();
-      const far = Math.abs(this.pos), grow = far * .5 / d.offsetHeight;
-      const move = this.pos * .4 - (this.pos < 0 ? far * .5 : 0);
+      const far = Math.abs(this.pos), grow = far * .35 / d.offsetHeight;
+      const move = this.pos * .3 - (this.pos < 0 ? far * .35 : 0);
       d.style.transform = `translateY(${move}px) scale(${1 - grow * .25}, ${1 + grow})`;
       this.frame = requestAnimationFrame(step);
     };
@@ -374,8 +376,11 @@ let press = null;
 function pressMenu(e, opening) {
   if (e.button) return;
   e.preventDefault();
-  press = { id: e.pointerId, x: e.clientX, y: e.clientY, lastY: e.clientY, time: e.timeStamp, moved: false, opening, item: null, run: null };
-  if (!opening) glideLens(e);
+  press = { id: e.pointerId, x: e.clientX, y: e.clientY, lastY: e.clientY, time: e.timeStamp, moved: false, opening, item: null, run: null, away: false };
+  if (opening) return;
+  const r = $('drawer').getBoundingClientRect();
+  press.away = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  if (!press.away) glideLens(e);
 }
 
 function glideLens(e) {
@@ -392,8 +397,8 @@ function glideLens(e) {
 
 addEventListener('pointermove', e => {
   if (!press || e.pointerId !== press.id) return;
-  if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) press.moved = true;
-  if (!press.moved) return;
+  if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) press.moved = true;
+  if (!press.moved || press.away) return;
   const vy = (e.clientY - press.lastY) / Math.max(8, e.timeStamp - press.time);
   press.lastY = e.clientY;
   press.time = e.timeStamp;
@@ -403,14 +408,13 @@ addEventListener('pointermove', e => {
 
 function liftMenu(e) {
   if (!press || e.pointerId !== press.id) return;
-  const d = $('drawer'), { item, moved, opening } = press;
+  const d = $('drawer'), { item, moved, opening, away } = press;
   jelly.release();
   let run = null;
-  if (e.type === 'pointerup' && (moved || !opening)) {
-    const r = d.getBoundingClientRect();
-    const outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-    if (item) run = () => pick(item);
-    else if (!opening && !moved && outside) run = closeDrawer;
+  if (e.type === 'pointerup') {
+    // Elsewhere: a tap closes the menu, a finger that wandered leaves it open.
+    if (away) run = moved ? null : closeDrawer;
+    else if (item && (moved || !opening)) run = () => pick(item);
   }
   if (!item || !run) { $('lens')?.classList.remove('on'); for (const b of d.querySelectorAll('.cell')) b.classList.remove('hot'); }
   // A finger finishes in "touchend", which iOS needs in order to raise the keyboard.
@@ -883,6 +887,7 @@ function render(keepScroll) {
   $('page').replaceChildren(...parts.filter(p => !has(p, 'topbar') && !has(p, 'search-row')));
   const wasSearching = document.body.classList.contains('searching');
   document.body.classList.toggle('searching', searching);
+  document.body.classList.toggle('typed', searching && !!query);
   if (wasSearching && !searching) window.scrollTo(0, 0);
   $('page').className = view;
   for (const t of $('page').querySelectorAll('textarea')) autosize(t);
@@ -1070,9 +1075,19 @@ function placeDock() {
   const view = window.visualViewport;
   const covered = view ? Math.max(0, document.documentElement.clientHeight - view.height - view.offsetTop) : 0;
   document.documentElement.style.setProperty('--keyboard', covered + 'px');
+  // Where the visible area ends: above the keyboard and any bar iOS puts on it.
+  if (view) document.documentElement.style.setProperty('--view-bottom', view.offsetTop + view.height + 'px');
   document.body.classList.toggle('keyboard', covered > 80);
 }
 if (window.visualViewport) for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, placeDock);
+
+// While searching, nothing scrolls and only the search bar, X and found items answer.
+const held = e => searching && !e.target.closest?.('#dock');
+const found = e => document.body.classList.contains('typed') && e.target.closest?.('#page li[data-name] .open');
+for (const type of ['touchmove', 'wheel']) addEventListener(type, e => { if (searching) e.preventDefault(); }, { passive: false });
+for (const type of ['touchend', 'mousedown']) addEventListener(type, e => {
+  if (held(e) && !found(e)) e.preventDefault(); // keeps the keyboard up
+}, { passive: false });
 
 const tabs = [...document.querySelectorAll('[data-go]')];
 let drag = null;
