@@ -16,6 +16,8 @@ let toastTimer = 0;
 let editing = false;
 let searching = false;
 let hideAchieved = false;
+let typedText = ''; // the search field exactly as typed
+let beforeSearch = 0; // where the page was scrolled when search began
 const selected = new Set();
 const PIN_LIMIT = 5;
 
@@ -122,6 +124,8 @@ const bar = pct => el('span', { className: 'track' }, Object.assign(el('i'), { s
 
 function go(route, replace) {
   const depth = history.state ? history.state.depth : 0;
+  if (!replace && searching && query) history.replaceState({ ...history.state,
+    search: { typedText, hideAchieved, before: beforeSearch, scroll: $('main').scrollTop } }, '');
   history[replace ? 'replaceState' : 'pushState']({ ...route, depth: replace ? depth : depth + 1 }, '');
   leaveModes();
   render();
@@ -253,8 +257,8 @@ const heading = (text, intro) => el('header', { className: 'head' }, el('h1', { 
 const emptyState = (title, text, action) => el('div', { className: 'empty' }, el('h2', { textContent: title }), text && el('p', { textContent: text }), action);
 // A search field like iOS's own: dictation while empty, a clear button once there is text.
 function searchBox(label, draw) {
-  const input = el('input', { type: 'search', id: 'search', placeholder: 'Search', ariaLabel: label, value: query, enterKeyHint: 'search', autocomplete: 'off',
-    oninput: e => { query = e.target.value.trim().toLowerCase(); document.body.classList.toggle('typed', !!query); draw(); $('main').scrollTop = 0; },
+  const input = el('input', { type: 'search', id: 'search', placeholder: 'Search', ariaLabel: label, value: typedText, enterKeyHint: 'search', autocomplete: 'off',
+    oninput: e => { typedText = e.target.value; query = typedText.trim().toLowerCase(); document.body.classList.toggle('typed', !!query); draw(); $('main').scrollTop = 0; },
     onkeydown: e => { if (e.key === 'Enter') e.target.blur(); },
     onfocus: holdHigh });
   const write = text => { input.value = text; input.dispatchEvent(new Event('input')); };
@@ -306,7 +310,7 @@ function searchRow(label, draw) {
 }
 
 function achievedStrip(count, draw) {
-  if (!searching) return null;
+  if (!searching || !query) return null;
   const toggle = button(hideAchieved ? 'Show' : 'Hide', () => { hideAchieved = !hideAchieved; draw(); }, '');
   toggle.onmousedown = e => e.preventDefault(); // keeps the keyboard up
   return el('div', { className: 'found-done' }, el('span', { textContent: `${count} Achieved` }), toggle);
@@ -390,7 +394,7 @@ function leaveModes() {
   stopDictation();
   editing = false;
   searching = false;
-  query = '';
+  query = typedText = '';
   selected.clear();
 }
 
@@ -416,7 +420,7 @@ function openDrawer(kind, anchor) {
       const shown = document.querySelector('.folders');
       if (shown) shown.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }),
-    item('search', 'Search', () => { searching = true; render(); $('search').focus({ preventScroll: true }); })));
+    item('search', 'Search', () => { beforeSearch = $('main').scrollTop; searching = true; render(); $('search').focus({ preventScroll: true }); })));
   // The menu grows out of the corner of the bar and covers both of its buttons.
   const at = anchor.parentElement.lastElementChild.getBoundingClientRect();
   d.classList.remove('closing');
@@ -745,7 +749,7 @@ function folderView(id) {
     });
     const none = shown.length || achieved.length ? null : query ? emptyState('No Results', 'Try a different word.')
       : emptyState(goal ? 'No Goals Here' : 'No Notes Here', `Tap + to create one, or add an existing ${kind} below.`);
-    content.replaceChildren(...[goal ? achievedStrip(achieved.length, draw) : null, none, holder, searching && hideAchieved ? null : group('Achieved', achieved, 'done', true)].filter(Boolean));
+    content.replaceChildren(...[goal ? achievedStrip(achieved.length, draw) : null, none, holder, searching && query && hideAchieved ? null : group('Achieved', achieved, 'done', true)].filter(Boolean));
   };
   draw();
   const others = (goal ? goals().filter(n => !n.done).sort(byDate) : notes().sort(byNote)).filter(n => n.folder !== id);
@@ -818,7 +822,7 @@ function goalsView() {
     if (!every.length) parts = [welcome()];
     else if (!all.length && !searching) parts = [query ? emptyState('No Results', 'Try a different word.') : goalTab === 'done' ? emptyState('Nothing Achieved Yet', 'Goals you tick off will appear here.') : emptyState('All Done', 'Ready for the next one?', button('New Goal', composeGoal, 'btn solid'))];
     else if (searching) {
-      const shown = hideAchieved ? all.filter(n => !n.done) : all;
+      const shown = query && hideAchieved ? all.filter(n => !n.done) : all;
       parts = [achievedStrip(all.filter(n => n.done).length, draw),
         shown.length ? group('Results', shown, 'done') : all.length ? null : emptyState('No Results', 'Try a different word.')];
     } else if (goalTab === 'done') parts = [group('Achieved', all, 'done')];
@@ -982,7 +986,13 @@ function settingsView() {
 }
 
 function render(keepScroll) {
-  const route = history.state;
+  const { search: saved, ...route } = history.state;
+  if (saved) {
+    history.replaceState(route, '');
+    searching = true;
+    ({ typedText, hideAchieved, before: beforeSearch } = saved);
+    query = typedText.trim().toLowerCase();
+  }
   if (lifted) lifted.cancel();
   // Leaving a goal keeps any step that was still waiting to be removed.
   for (const [step, pending] of removing) if (route.view !== 'item' || route.id !== pending.id) {
@@ -1008,7 +1018,7 @@ function render(keepScroll) {
   if (wasSearching && !searching) window.scrollTo(0, 0);
   $('page').className = view;
   for (const t of $('page').querySelectorAll('textarea')) autosize(t);
-  $('main').scrollTop = keepScroll === true ? top : 0;
+  $('main').scrollTop = saved ? saved.scroll : keepScroll === true ? top : 0;
   placePill();
 }
 
@@ -1279,7 +1289,8 @@ function endSearch() {
   $('search')?.blur();
   const copy = row?.cloneNode(true);
   leaveModes();
-  render(true);
+  render();
+  $('main').scrollTop = beforeSearch;
   placeDock();
   if (!copy || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   copy.querySelector('input').removeAttribute('id');

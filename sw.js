@@ -1,4 +1,4 @@
-const CACHE = 'horizon-v28';
+const CACHE = 'horizon-v29';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png'];
 
 // Safari refuses to open a page from a response that was redirected.
