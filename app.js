@@ -33,6 +33,7 @@ function clean(n) {
     focus: Number(n.focus) || 0,
     weight: Math.min(5, Math.max(0, Math.round(Number(n.weight) || 0))),
     done: !!n.done,
+    achieved: n.done ? Number(n.achieved) || 0 : 0,
     folder: typeof n.folder === 'string' ? n.folder : '',
     order: Number(n.order) || 0,
     rank: Number(n.rank) || Number(n.created) || Date.now(),
@@ -157,6 +158,7 @@ function segmented(label, options, value, onpick) {
 }
 
 const ICONS = {
+  folder: 'M3.5 6.5a1.5 1.5 0 0 1 1.5-1.5h4.2l2 2.3H19a1.5 1.5 0 0 1 1.5 1.5v8.7a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5z',
   plus: 'M12 5v14M5 12h14',
   back: 'M15 5l-7 7 7 7',
   close: 'M6 6l12 12M18 6L6 18',
@@ -213,6 +215,118 @@ function priorityCell(value, onpick) {
     segmented('Priority', [[0, 'None'], [1, '!'], [2, '!!'], [3, '!!!']], value, onpick));
 }
 
+// --- Sheets: pulled down to close, as on iOS ---
+function showSheet(label, content) {
+  const d = $('composer');
+  d.ariaLabel = label;
+  restSheet(d);
+  d.replaceChildren(content);
+  d.scrollTop = 0;
+  d.showModal();
+}
+
+function restSheet(d) {
+  clearTimeout(d.leaving);
+  d.leaving = 0;
+  d.classList.remove('settling');
+  d.style.translate = '';
+  d.style.removeProperty('--dim');
+}
+
+// Slides the sheet off the bottom of the screen, then closes it.
+function dismissSheet() {
+  const d = $('composer');
+  if (!d.open || d.leaving) return;
+  if (matchMedia('(min-width:761px), (prefers-reduced-motion:reduce)').matches) return d.close();
+  document.activeElement?.blur();
+  d.classList.add('settling');
+  d.style.translate = '0 100%';
+  d.style.setProperty('--dim', '0');
+  d.leaving = setTimeout(() => { d.leaving = 0; d.close(); restSheet(d); }, 280);
+}
+
+{
+  const d = $('composer');
+  let drag = null;
+  d.addEventListener('touchstart', e => {
+    drag = null;
+    if (e.touches.length > 1 || d.leaving || d.scrollTop > 0 || !matchMedia('(max-width:760px)').matches) return;
+    const t = e.touches[0];
+    drag = { x: t.clientX, y: t.clientY, on: false, at: 0, trail: [] };
+  }, { passive: true });
+  d.addEventListener('touchmove', e => {
+    if (!drag) return;
+    const t = e.touches[0], dx = t.clientX - drag.x, dy = t.clientY - drag.y;
+    if (!drag.on) {
+      if (dy < -4 || (Math.abs(dx) > 8 && Math.abs(dx) > dy)) return drag = null;
+      if (dy < 8) return e.cancelable && dy > 0 && e.preventDefault();
+      drag.on = true;
+      drag.y = t.clientY;
+      // The keyboard goes away as soon as the sheet starts to move.
+      document.activeElement?.blur();
+      d.classList.remove('settling');
+      d.style.animation = 'none';
+    }
+    if (e.cancelable) e.preventDefault();
+    drag.at = Math.max(0, t.clientY - drag.y);
+    drag.trail.push([e.timeStamp, t.clientY]);
+    while (drag.trail.length > 2 && e.timeStamp - drag.trail[0][0] > 90) drag.trail.shift();
+    d.style.translate = `0 ${drag.at}px`;
+    d.style.setProperty('--dim', .35 * Math.max(0, 1 - drag.at / d.offsetHeight));
+  }, { passive: false });
+  const release = e => {
+    const g = drag;
+    drag = null;
+    if (!g || !g.on) return;
+    swallowClick();
+    const [first, last] = [g.trail[0], g.trail[g.trail.length - 1]];
+    // A finger that rested before lifting has no speed left.
+    const speed = first && e.timeStamp - last[0] < 100 ? (last[1] - first[1]) / Math.max(16, last[0] - first[0]) : 0;
+    // A downward flick closes it; so does letting go past 40% of its height, unless heading back up.
+    const close = e.type === 'touchend' && ((speed > .4 && g.at > 30) || (speed > -.15 && g.at > d.offsetHeight * .4));
+    if (close) return dismissSheet();
+    d.classList.add('settling');
+    d.style.translate = '';
+    d.style.removeProperty('--dim');
+  };
+  d.addEventListener('touchend', release);
+  d.addEventListener('touchcancel', release);
+  d.addEventListener('close', () => { if (!d.open) { restSheet(d); d.style.animation = ''; } });
+}
+
+// The folders a swiped goal can move to.
+function moveSheet(id) {
+  const n = get(id);
+  const name = n.title || 'Untitled';
+  const from = getFolder(n.folder);
+  const move = to => {
+    Object.assign(get(id), { folder: to ? to.id : '', order: -Date.now(), updated: Date.now() });
+    save();
+    dismissSheet();
+    render(true);
+    toast(to ? `Moved to “${to.name}”.` : 'Removed from folder.');
+  };
+  const choice = (to, text) => {
+    const here = (from ? from.id : '') === (to ? to.id : '');
+    const b = button('', () => {
+      if (here) return dismissSheet();
+      if (confirm(to ? `Move “${name}” ${from ? `from “${from.name}” ` : ''}to “${to.name}”?` : `Remove “${name}” from “${from.name}”?`)) move(to);
+    }, 'cell action choice');
+    b.append(el('span', { textContent: text }), el('span', { className: 'check', textContent: here ? '✓' : '' }));
+    if (here) b.setAttribute('aria-current', 'true');
+    return b;
+  };
+  showSheet('Move to Folder', el('form', { onsubmit: e => e.preventDefault() },
+    el('header', { className: 'sheetbar' }, button('Cancel', dismissSheet), el('h2', { textContent: 'Move' }), el('span')),
+    section('', cells(choice(null, 'No Folder'), foldersOf(n.kind).map(f => choice(f, f.name)))),
+    section('', cells(button('New Folder…', () => {
+      // Naming a new folder is already a confirmation.
+      const made = createFolder(n.kind);
+      if (made) move(made);
+    }, 'cell action')))));
+  $('composer').focus();
+}
+
 function composeGoal() {
   const d = $('composer');
   const current = history.state.view === 'folder' && getFolder(history.state.id);
@@ -232,14 +346,13 @@ function composeGoal() {
       openItem(n.id);
     }
   },
-    el('header', { className: 'sheetbar' }, button('Cancel', () => d.close()), el('h2', { textContent: 'New Goal' }), el('button', { className: 'btn solid', textContent: 'Add' })),
+    el('header', { className: 'sheetbar' }, button('Cancel', dismissSheet), el('h2', { textContent: 'New Goal' }), el('button', { className: 'btn solid', textContent: 'Add' })),
     section('What Do You Want to Achieve?', cells(title)),
     section('', cells(dateCells('', v => draft.deadline = v), switchRow('Pin to Top', false, (on, input) => {
       if (on && pinnedCount() >= PIN_LIMIT) { input.checked = false; pinWarning(); }
       draft.focus = input.checked;
     }), priorityCell(0, v => draft.priority = v))));
-  d.replaceChildren(form);
-  d.showModal();
+  showSheet('New Goal', form);
   // On touch screens, opening the keyboard while the sheet slides in pushes it out of view.
   if (matchMedia('(pointer:fine)').matches) title.focus();
   else d.focus();
@@ -362,8 +475,8 @@ const matches = n => !query || [n.title, n.body, ...n.steps.map(s => s.text)].jo
 
 function toggleDone(id) {
   const n = get(id);
-  const before = { done: n.done, focus: n.focus };
-  Object.assign(n, { done: !n.done, focus: 0, updated: Date.now() });
+  const before = { done: n.done, achieved: n.achieved, focus: n.focus };
+  Object.assign(n, { done: !n.done, achieved: n.done ? 0 : Date.now(), focus: 0, updated: Date.now() });
   save();
   render(true);
   toast(n.done ? 'Goal achieved. Well done!' : 'Goal reopened.', 'Undo', () => { Object.assign(get(id), before, { focus: before.focus && pinnedCount(get(id)) < PIN_LIMIT ? before.focus : 0, updated: Date.now() }); save(); render(true); });
@@ -627,7 +740,8 @@ function goalRow(n, showDate) {
 
 // --- Swiping a goal, as in Reminders ---
 // Right: Pin, Tomorrow, 1 Week. Left: Details, Delete. A long pull runs the outermost one.
-const SLOT = 70;
+// Width of one button on each side.
+const SLOT = { lead: 80, trail: 62 };
 let openSwipe = null; // the row whose buttons are showing
 
 function trashOne(id) {
@@ -665,11 +779,11 @@ function swipeActions(n) {
   return {
     // Outermost first on each side.
     lead: n.done ? [] : [
-      [n.focus ? 'Unpin' : 'Pin', 'pin', () => changeGoal(id, g => setFocus(g, !g.focus), g => g.focus ? 'Pinned.' : 'Unpinned.')],
+      [n.focus ? 'Unpin' : 'Pin', 'pin', () => changeGoal(id, g => setFocus(g, !g.focus), g => g.focus ? 'Pinned.' : 'Unpinned.'), 'pin'],
       ['Tomorrow', 'tomorrow', move(due(1))],
       ['1 Week', 'week', move(due(7))]
     ],
-    trail: [['Delete', 'delete', () => trashOne(id), 'trash'], ['Details', 'details', () => openItem(id), 'info']]
+    trail: [['Delete', 'delete', () => trashOne(id), 'trash'], ['Details', 'details', () => openItem(id), 'info'], ['Move', 'move', () => moveSheet(id), 'folder']]
   };
 }
 
@@ -691,7 +805,7 @@ function swipeable(li, n) {
         const pill = el('span', { className: 'pill-face' });
         if (glyph) pill.append(icon(glyph));
         else pill.textContent = label;
-        b.append(...[pill, glyph ? el('small', { textContent: label }) : null].filter(Boolean));
+        b.append(pill);
         b.ariaLabel = label;
         b.run = run;
         return b;
@@ -702,7 +816,7 @@ function swipeable(li, n) {
     li.append(groups.lead, groups.trail, face);
   };
 
-  const width = side => groups[side].children.length * SLOT;
+  const width = side => groups[side].children.length * SLOT[side];
   const isFull = at => Math.abs(at) > Math.max(width(at > 0 ? 'lead' : 'trail') + 30, li.offsetWidth * .6) && width(at > 0 ? 'lead' : 'trail') > 0;
 
   // Draws the row pulled "at" pixels, buttons growing in one after another from the edge.
@@ -715,11 +829,12 @@ function swipeable(li, n) {
     for (const side of ['lead', 'trail']) {
       const group = groups[side], pulled = side === 'lead' ? at : -at;
       const buttons = side === 'trail' ? [...group.children].reverse() : [...group.children];
+      const slot = SLOT[side];
       group.style.visibility = pulled > 0 ? 'visible' : 'hidden';
       buttons.forEach((b, i) => {
-        const grown = Math.max(0, Math.min(1, (pulled - i * SLOT) / SLOT));
+        const grown = Math.max(0, Math.min(1, (pulled - i * slot) / slot));
         const main = b === group.main;
-        const wide = !full ? SLOT : side === 'lead' ? (main ? pulled : 0) : (main ? pulled - (buttons.length - 1) * SLOT : SLOT);
+        const wide = !full ? slot : side === 'lead' ? (main ? pulled : 0) : (main ? pulled - (buttons.length - 1) * slot : slot);
         b.style.width = Math.max(0, wide) + 'px';
         b.style.opacity = full && !main ? (side === 'lead' ? 0 : .35) : grown;
         b.firstChild.style.scale = .4 + .6 * grown;
@@ -1128,7 +1243,8 @@ function itemView(id) {
       section('', cells(title, status)),
       n.deleted ? '' : button(n.done ? 'Reopen Goal' : 'Mark as Achieved', () => toggleDone(id), n.done ? 'btn wide' : 'btn solid wide'),
       section('Steps', el('div', { className: 'cells stack' }, track, steps, addStep), summary),
-      section('Schedule', cells(dateCells(n.deadline, v => { get(id).deadline = v; commit(); drawStatus(); }), n.done ? null : switchRow('Pin to Top', !!n.focus, (on, input) => { if (setFocus(get(id), on)) commit(); else input.checked = false; }), priorityCell(n.priority, v => { get(id).priority = v; commit(); }))),
+      section('Schedule', cells(dateCells(n.deadline, v => { get(id).deadline = v; commit(); drawStatus(); }))),
+      section('Importance', cells(n.done ? null : switchRow('Pin to Top', !!n.focus, (on, input) => { if (setFocus(get(id), on)) commit(); else input.checked = false; }), priorityCell(n.priority, v => { get(id).priority = v; commit(); }))),
       section('Notes', cells(body)));
   }
   parts.push(section('', cells(folderRow(id, commit))));
@@ -1136,7 +1252,9 @@ function itemView(id) {
     button('Share', () => share(get(id)), 'cell action'),
     goal ? button('Add to Calendar', () => calendar(get(id)), 'cell action') : null,
     button('Move to Trash', () => trash(id), 'cell action danger'))));
-  if (!goal) parts.push(el('p', { className: 'stamps' }, el('span', { textContent: `Created ${stamp(n.created)}` }), edited));
+  // Goals show when they began and, once achieved, when that happened.
+  parts.push(el('p', { className: 'stamps' }, el('span', { textContent: `Created ${stamp(n.created)}` }),
+    !goal ? edited : n.done && n.achieved ? el('span', { textContent: `Achieved ${stamp(n.achieved)}` }) : null));
   return parts;
 }
 
@@ -1279,7 +1397,7 @@ function lift(holder, li, start, onDrop) {
   };
   const scroll = () => {
     const main = $('main'), view = main.getBoundingClientRect();
-    const speed = y < view.top + 50 ? -8 : y > view.bottom - 120 ? 8 : 0;
+    const speed = y < $('bar').getBoundingClientRect().bottom + 20 ? -8 : y > view.bottom - 120 ? 8 : 0;
     if (speed && Math.abs(y - start.clientY) > 10) {
       const was = main.scrollTop;
       main.scrollTop += speed;
@@ -1623,7 +1741,7 @@ $('importFile').onchange = async e => {
 };
 
 for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => go({ view: b.dataset.go }, true);
-$('composer').onclick = e => { if (e.target === $('composer')) $('composer').close(); };
+$('composer').onclick = e => { if (e.target === $('composer')) dismissSheet(); };
 $('drawer').onpointerdown = e => pressMenu(e, false);
 $('drawer').oncancel = e => { e.preventDefault(); closeDrawer(); };
 addEventListener('resize', closeDrawer);
