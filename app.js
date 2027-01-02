@@ -159,7 +159,8 @@ const ICONS = {
   pencil: 'M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3',
   eye: 'M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5',
   search: 'M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13M15.5 15.5L21 21',
-  grip: 'M5 8h14M5 12h14M5 16h14'
+  grip: 'M5 8h14M5 12h14M5 16h14',
+  eyeOff: 'M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5M4 3l16 18'
 };
 
 function icon(name) {
@@ -295,7 +296,7 @@ function leaveModes() {
   selected.clear();
 }
 
-function openDrawer(kind) {
+function openDrawer(kind, anchor) {
   const d = $('drawer');
   const key = kind === 'goal' ? 'showGoalFolders' : 'showNoteFolders';
   const inFolder = history.state.view === 'folder';
@@ -306,7 +307,7 @@ function openDrawer(kind) {
   };
   d.replaceChildren(cells(
     item('pencil', 'Edit', () => { leaveModes(); editing = true; render(true); }),
-    inFolder ? null : item('eye', state.prefs[key] ? 'Hide Folders' : 'Show Folders', () => {
+    inFolder ? null : item(state.prefs[key] ? 'eyeOff' : 'eye', state.prefs[key] ? 'Hide Folders' : 'Show Folders', () => {
       leaveModes();
       goalTab = 'active';
       state.prefs[key] = !state.prefs[key];
@@ -316,8 +317,19 @@ function openDrawer(kind) {
       if (shown) shown.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }),
     item('search', 'Search', () => { searching = true; render(); $('search').focus(); })));
+  // The menu grows out of the button that opened it.
+  const at = anchor.getBoundingClientRect();
+  d.classList.remove('closing');
+  Object.assign(d.style, { top: at.top + 'px', right: document.documentElement.clientWidth - at.right + 'px' });
   d.showModal();
   d.focus();
+}
+
+function closeDrawer() {
+  const d = $('drawer');
+  if (!d.open || d.classList.contains('closing')) return;
+  d.classList.add('closing');
+  setTimeout(() => { if (d.classList.contains('closing')) d.close(); d.classList.remove('closing'); }, 160);
 }
 
 function listBar(kind, { backTo, add, any }) {
@@ -331,7 +343,7 @@ function listBar(kind, { backTo, add, any }) {
     left.append(bin);
     right.append(button('Done', () => { leaveModes(); render(true); }, 'pill'));
   } else if (any) {
-    right.append(iconButton('more', 'More options', () => openDrawer(kind)), iconButton('plus', kind === 'goal' ? 'New goal' : 'New note', add));
+    right.append(iconButton('more', 'More options', e => openDrawer(kind, e.currentTarget)), iconButton('plus', kind === 'goal' ? 'New goal' : 'New note', add));
   }
   return left.childElementCount || right.childElementCount ? topbar(left, right) : null;
 }
@@ -641,11 +653,14 @@ function itemView(id) {
   const goal = n.kind === 'goal';
   const list = goal ? 'goals' : 'notes';
   const saved = el('span', { className: 'saved', role: 'status', textContent: 'Saves automatically' });
+  const stamp = time => new Date(time).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const edited = el('span', { textContent: `Last edited ${stamp(n.updated)}` });
   const commit = () => {
     const item = get(id);
     item.updated = Date.now();
     save();
     saved.textContent = 'Saved';
+    edited.textContent = `Last edited ${stamp(item.updated)}`;
   };
   const area = (key, props) => el('textarea', { ...props, value: n[key], rows: 1, oninput: e => {
     const t = e.target;
@@ -703,6 +718,7 @@ function itemView(id) {
     button('Share', () => share(get(id)), 'cell action'),
     goal ? button('Add to Calendar', () => calendar(get(id)), 'cell action') : null,
     button('Move to Trash', () => trash(id), 'cell action danger'))));
+  if (!goal) parts.push(el('p', { className: 'stamps' }, el('span', { textContent: `Created ${stamp(n.created)}` }), edited));
   return parts;
 }
 
@@ -1052,7 +1068,10 @@ $('importFile').onchange = async e => {
 };
 
 for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => go({ view: b.dataset.go }, true);
-for (const d of [$('composer'), $('drawer')]) d.onclick = e => { if (e.target === d) d.close(); };
+$('composer').onclick = e => { if (e.target === $('composer')) $('composer').close(); };
+$('drawer').onclick = e => { if (e.target === $('drawer')) closeDrawer(); };
+$('drawer').oncancel = e => { e.preventDefault(); closeDrawer(); };
+addEventListener('resize', closeDrawer);
 addEventListener('popstate', () => { leaveModes(); for (const id of ['composer', 'drawer']) if ($(id).open) $(id).close(); render(); });
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || $('composer').open || $('drawer').open) return;

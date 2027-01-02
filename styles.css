@@ -1,5 +1,5 @@
-:root{--bg:#f2f2f7;--cell:#fff;--fg:#000;--mute:#636366;--sep:rgba(60,60,67,.2);--fill:rgba(118,118,128,.14);--tint:#0071eb;--on-tint:#fff;--red:#d70015;--orange:#b25000;--green:#34c759;--glass:rgba(255,255,255,.68);--navglass:rgba(255,255,255,.28);--edge:rgba(255,255,255,.9);--thumb:#fff;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Segoe UI",Roboto,sans-serif;color-scheme:light}
-:root[data-theme=dark]{--bg:#000;--cell:#1c1c1e;--fg:#fff;--mute:#a1a1a8;--sep:rgba(84,84,88,.6);--fill:rgba(118,118,128,.28);--tint:#3395ff;--on-tint:#fff;--red:#ff6961;--orange:#ffb340;--green:#30d158;--glass:rgba(44,44,46,.68);--navglass:rgba(44,44,46,.28);--edge:rgba(255,255,255,.14);--thumb:#636366;color-scheme:dark}
+:root{--bg:#f2f2f7;--cell:#fff;--fg:#000;--mute:#636366;--sep:rgba(60,60,67,.2);--fill:rgba(118,118,128,.14);--tint:#0071eb;--on-tint:#fff;--red:#d70015;--orange:#b25000;--green:#34c759;--glass:rgba(255,255,255,.68);--navglass:rgba(255,255,255,.06);--edge:rgba(255,255,255,.9);--thumb:#fff;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Segoe UI",Roboto,sans-serif;color-scheme:light}
+:root[data-theme=dark]{--bg:#000;--cell:#1c1c1e;--fg:#fff;--mute:#a1a1a8;--sep:rgba(84,84,88,.6);--fill:rgba(118,118,128,.28);--tint:#3395ff;--on-tint:#fff;--red:#ff6961;--orange:#ffb340;--green:#30d158;--glass:rgba(44,44,46,.68);--navglass:rgba(44,44,46,.12);--edge:rgba(255,255,255,.14);--thumb:#636366;color-scheme:dark}
 *{box-sizing:border-box;margin:0;padding:0}
 [hidden]{display:none!important}
 html{font-size:17px}
@@ -18,7 +18,7 @@ svg{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-l
 /* Liquid Glass: navigation layer only */
 #nav,#toast{background:var(--glass);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);border:.5px solid var(--edge);box-shadow:0 6px 24px rgba(0,0,0,.12)}
 #nav{position:relative;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-#nav{background:var(--navglass);-webkit-backdrop-filter:blur(12px) saturate(1.8);backdrop-filter:blur(12px) saturate(1.8)}
+#nav{background:var(--navglass);-webkit-backdrop-filter:blur(.5px);backdrop-filter:blur(.5px)}
 #pill{position:absolute;left:0;top:0;border-radius:30px;background:var(--fill);pointer-events:none}
 #nav.ready #pill{transition:transform .35s cubic-bezier(.3,1.25,.5,1)}
 #nav.dragging{cursor:grabbing}
@@ -197,10 +197,16 @@ select.cell{border:0;background-color:transparent;color:var(--tint);font:inherit
 .round.more svg{stroke-width:3.2}
 .round.danger{color:var(--red)}
 .pill{min-height:44px;padding:0 20px;border-radius:22px;background:var(--tint);color:var(--on-tint);font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,.14)}
-#drawer{margin:auto auto 0;width:min(520px,100%);max-width:100%;height:fit-content;max-height:80dvh;border-radius:30px 30px 0 0;padding:24px 16px calc(20px + env(safe-area-inset-bottom))}
-#drawer::before{content:"";position:absolute;top:9px;left:50%;width:36px;height:5px;margin-left:-18px;border-radius:3px;background:var(--sep)}
-#drawer .cell{gap:14px}
-#drawer svg{width:22px;height:22px}
+#drawer{position:fixed;inset:auto;margin:0;width:230px;max-width:calc(100% - 24px);height:fit-content;max-height:80dvh;padding:6px;border-radius:26px;background:var(--glass);-webkit-backdrop-filter:blur(30px) saturate(1.8);backdrop-filter:blur(30px) saturate(1.8);border:.5px solid var(--edge);box-shadow:0 12px 40px rgba(0,0,0,.22);transform-origin:top right}
+#drawer[open]{animation:menu-in .28s cubic-bezier(.2,.9,.3,1.15)}
+#drawer.closing{animation:menu-out .16s ease-in forwards}
+#drawer::backdrop{background:rgba(0,0,0,.08)}
+@keyframes menu-in{from{opacity:0;scale:.25}}
+@keyframes menu-out{to{opacity:0;scale:.6}}
+#drawer .cells{background:none;border-radius:20px}
+#drawer .cell{gap:14px;min-height:46px;padding:8px 14px;color:var(--fg)}
+#drawer .cell:active{background-color:var(--fill);opacity:1}
+#drawer svg{width:21px;height:21px;flex:none}
 .search-row{display:flex;gap:6px;margin-bottom:12px}
 .search-row input{flex:1;min-width:0}
 
@@ -220,3 +226,18 @@ ul.drop[data-group=none]:empty::after{content:"Drag here to remove the date";col
 .row.ghost{position:fixed;z-index:10;margin:0;list-style:none;background:var(--cell);border-radius:18px;box-shadow:0 14px 34px rgba(0,0,0,.28);pointer-events:none;transform:scale(1.04);transition:box-shadow .2s;animation:lift .18s ease-out}
 .row.ghost.landing{transition:transform .18s cubic-bezier(.2,.8,.2,1),box-shadow .18s;box-shadow:0 2px 8px rgba(0,0,0,.12)}
 @keyframes lift{from{scale:.96;box-shadow:none}}
+
+/* Space above New Folder */
+.folders>div:not(:empty)+.cells{margin-top:12px}
+
+/* Held row: a soft grey glow over the whole rectangle */
+:root{--held:#e4e4e9;--glow:rgba(110,110,122,.55)}
+:root[data-theme=dark]{--held:#3a3a3f;--glow:rgba(175,175,188,.45)}
+.row.ghost{background:var(--held);box-shadow:0 0 0 1px var(--glow),0 0 24px 4px var(--glow)}
+.row.ghost.landing{box-shadow:0 0 0 1px transparent,0 0 8px 0 transparent}
+
+.stamps{display:grid;gap:2px;margin-top:22px;text-align:center;font-size:.75rem;color:var(--mute)}
+
+/* Keep tab labels legible on the clear bar */
+@media (max-width:760px){[data-go]{text-shadow:0 0 1px var(--bg),0 0 2px var(--bg)}[data-go] svg{filter:drop-shadow(0 0 1px var(--bg))}}
+@media (prefers-reduced-transparency:reduce){#drawer{background:var(--cell);-webkit-backdrop-filter:none;backdrop-filter:none}}
