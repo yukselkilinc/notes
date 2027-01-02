@@ -254,7 +254,8 @@ const emptyState = (title, text, action) => el('div', { className: 'empty' }, el
 function searchBox(label, draw) {
   const input = el('input', { type: 'search', id: 'search', placeholder: 'Search', ariaLabel: label, value: query, enterKeyHint: 'search', autocomplete: 'off',
     oninput: e => { query = e.target.value.trim().toLowerCase(); document.body.classList.toggle('typed', !!query); draw(); $('main').scrollTop = 0; },
-    onkeydown: e => { if (e.key === 'Enter') e.target.blur(); } });
+    onkeydown: e => { if (e.key === 'Enter') e.target.blur(); },
+    onfocus: holdHigh });
   const write = text => { input.value = text; input.dispatchEvent(new Event('input')); };
   const clear = button('', () => { write(''); input.focus(); }, 'clear');
   clear.ariaLabel = 'Clear text';
@@ -765,11 +766,13 @@ function goalsView() {
     const every = goals();
     const open = every.filter(n => !n.done);
     tabs.replaceChildren(segmented('Show', [['active', `To Do (${open.length})`], ['done', `Achieved (${every.length - open.length})`]], goalTab, v => { goalTab = v; selected.clear(); const b = $('bin'); if (b) b.hidden = true; draw(); tabs.querySelector('[aria-pressed=true]').focus(); }));
-    const all = (goalTab === 'done' ? every.filter(n => n.done).sort((a, b) => b.updated - a.updated) : open.sort(byDate)).filter(matches);
+    const achieved = every.filter(n => n.done).sort((a, b) => b.updated - a.updated);
+    // The To Do / Achieved switch is hidden while searching, so search covers both.
+    const all = (searching ? [...open.sort(byDate), ...achieved] : goalTab === 'done' ? achieved : open.sort(byDate)).filter(matches);
     let parts;
     if (!every.length) parts = [welcome()];
     else if (!all.length) parts = [query ? emptyState('No Results', 'Try a different word.') : goalTab === 'done' ? emptyState('Nothing Achieved Yet', 'Goals you tick off will appear here.') : emptyState('All Done', 'Ready for the next one?', button('New Goal', composeGoal, 'btn solid'))];
-    else if (query || goalTab === 'done') parts = [group(query ? 'Results' : 'Achieved', all, 'done')];
+    else if (searching || goalTab === 'done') parts = [group(searching ? 'Results' : 'Achieved', all, 'done')];
     else {
       const holder = el('div', { className: 'dated' }, datedGroups(all));
       if (editing) sortable(holder, dropGoal);
@@ -1121,13 +1124,21 @@ function sortable(holder, onDrop) {
   }
 }
 
-// An iPhone app opened from the Home Screen reports its visible area as ending one
-// home-indicator height too high while the keyboard is up, so the search bar takes that back.
-const inset = el('div', { ariaHidden: 'true' });
-inset.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;height:env(safe-area-inset-bottom,0px)';
-document.body.append(inset);
-const homeScreenPhone = navigator.standalone === true && /iPhone/.test(navigator.userAgent);
-let homeInset = 0;
+// iOS slides the whole page up to reveal a field the keyboard would cover. Holding the field
+// near the top (unseen) until the keyboard is there leaves the page where it is.
+let rising = 0;
+
+function holdHigh() {
+  if (!matchMedia('(pointer:coarse)').matches || document.body.classList.contains('keyboard')) return;
+  document.body.classList.add('rising');
+  clearTimeout(rising);
+  rising = setTimeout(comeDown, 700); // in case no on-screen keyboard appears
+}
+
+function comeDown() {
+  clearTimeout(rising);
+  document.body.classList.remove('rising');
+}
 
 // Keeps the search bar sitting on top of the on-screen keyboard.
 function placeDock() {
@@ -1140,9 +1151,8 @@ function placeDock() {
     document.documentElement.style.setProperty('--view-bottom', view.offsetTop + view.height + 'px');
   }
   document.body.classList.toggle('keyboard', covered > 80);
-  // Remembered from before the keyboard opens, as iOS may report none while it is up.
-  homeInset = Math.max(inset.offsetHeight, covered > 80 ? homeInset : 0);
-  document.documentElement.style.setProperty('--slip', (homeScreenPhone ? homeInset : 0) + 'px');
+  if (covered > 80) comeDown();
+  if (searching && window.scrollY) window.scrollTo(0, 0);
 }
 placeDock();
 if (window.visualViewport) for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, placeDock);

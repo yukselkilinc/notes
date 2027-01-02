@@ -251,13 +251,15 @@ input,textarea{-webkit-user-select:text;user-select:text;-webkit-touch-callout:d
 :root[data-theme=dark] #scrim{background:rgba(0,0,0,.5)}
 body.searching #scrim{display:block}
 #dock{position:fixed;z-index:6;left:0;right:0;bottom:calc(var(--keyboard,0px) + max(12px,env(safe-area-inset-bottom)));pointer-events:none}
-body.keyboard #dock{top:calc(var(--view-bottom) - 56px + var(--slip,0px));bottom:auto}
+body.keyboard #dock{top:calc(var(--view-bottom) - 56px);bottom:auto}
 body.searching #app{pointer-events:none}
 body.searching #main{pointer-events:auto;overscroll-behavior:contain}
 body.searching #page{pointer-events:none;padding-top:calc(10px + env(safe-area-inset-top))}
 /* The page starts where the top bar was, and fits what the keyboard leaves visible */
 body.searching #bar{display:none}
-body.searching.keyboard #app{position:fixed;left:0;right:0;top:var(--view-top,0px);height:calc(var(--view-bottom) - var(--view-top,0px) + var(--slip,0px))}
+body.searching.keyboard #app{position:fixed;left:0;right:0;top:var(--view-top,0px);height:calc(var(--view-bottom) - var(--view-top,0px))}
+body.searching #page .head,body.searching #page .toolbar{display:none}
+body.rising #dock{top:env(safe-area-inset-top);bottom:auto;opacity:0}
 body.searching.typed #page li[data-name] .open{pointer-events:auto}
 .search-row{display:flex;gap:12px;align-items:center;max-width:560px;margin:0 auto;padding:0 8px;pointer-events:auto}
 .search-field{position:relative;flex:1;min-width:0}
