@@ -160,6 +160,8 @@ const ICONS = {
   plus: 'M12 5v14M5 12h14',
   back: 'M15 5l-7 7 7 7',
   close: 'M6 6l12 12M18 6L6 18',
+  info: 'M12 11v7M12 6.5h.01',
+  pin: 'M9 4h6l-1 6 3 4H7l3-4zM12 14v6',
   mic: 'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
@@ -615,11 +617,191 @@ function goalRow(n, showDate) {
   const late = !n.done && n.deadline && daysLeft(n.deadline) < 0;
   const soon = !n.done && n.deadline && !late && daysLeft(n.deadline) <= 7;
   const due = n.done ? 'Achieved' : showDate ? (n.deadline ? pretty(n.deadline) : 'No due date') : dueText(n);
-  return itemRow(n, 'goal', el('span', { className: 'grow' },
+  const row = itemRow(n, 'goal', el('span', { className: 'grow' },
     el('b', {}, n.priority ? el('span', { className: 'prio', textContent: PRIORITY[n.priority] + ' ', ariaLabel: `Priority ${n.priority} ` }) : null, n.title || 'Untitled'),
     el('small', {}, el('span', { className: late ? 'due late' : soon ? 'due soon' : 'due', textContent: due }), p.total ? ` · ${p.done} of ${p.total} steps` : ''),
     p.total ? bar(p.pct) : null));
+  if (!editing && !searching) swipeable(row, n);
+  return row;
 }
+
+// --- Swiping a goal, as in Reminders ---
+// Right: Pin, Tomorrow, 1 Week. Left: Details, Delete. A long pull runs the outermost one.
+const SLOT = 70;
+let openSwipe = null; // the row whose buttons are showing
+
+function trashOne(id) {
+  const n = get(id);
+  const focus = n.focus;
+  Object.assign(n, { deleted: Date.now(), focus: 0 });
+  save();
+  render(true);
+  toast('Moved goal to trash.', 'Undo', () => {
+    Object.assign(get(id), { deleted: 0, focus: focus && pinnedCount() < PIN_LIMIT ? focus : 0 });
+    save();
+    render(true);
+  });
+}
+
+function changeGoal(id, apply, said) {
+  const n = get(id);
+  const before = { deadline: n.deadline, focus: n.focus };
+  if (apply(n) === false) return;
+  n.updated = Date.now();
+  save();
+  render(true);
+  toast(said(n), 'Undo', () => { Object.assign(get(id), before); save(); render(true); });
+}
+
+const due = days => () => {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return iso(d);
+};
+
+function swipeActions(n) {
+  const id = n.id;
+  const move = date => () => changeGoal(id, g => { g.deadline = date(); }, g => `Due ${pretty(g.deadline)}.`);
+  return {
+    // Outermost first on each side.
+    lead: n.done ? [] : [
+      [n.focus ? 'Unpin' : 'Pin', 'pin', () => changeGoal(id, g => setFocus(g, !g.focus), g => g.focus ? 'Pinned.' : 'Unpinned.')],
+      ['Tomorrow', 'tomorrow', move(due(1))],
+      ['1 Week', 'week', move(due(7))]
+    ],
+    trail: [['Delete', 'delete', () => trashOne(id), 'trash'], ['Details', 'details', () => openItem(id), 'info']]
+  };
+}
+
+function swipeable(li, n) {
+  li.classList.add('swipe');
+  let face, groups, x = 0, start = null;
+
+  // The parts are only made once a row is first pulled sideways.
+  const build = () => {
+    if (face) return;
+    face = el('div', { className: 'face' });
+    face.append(...li.childNodes);
+    const actions = swipeActions(n);
+    groups = {};
+    for (const side of ['lead', 'trail']) {
+      groups[side] = el('div', { className: `acts ${side}` });
+      const buttons = actions[side].map(([label, name, run, glyph]) => {
+        const b = button('', () => { settle(0); run(); }, `act ${name}`);
+        const pill = el('span', { className: 'pill-face' });
+        if (glyph) pill.append(icon(glyph));
+        else pill.textContent = label;
+        b.append(...[pill, glyph ? el('small', { textContent: label }) : null].filter(Boolean));
+        b.ariaLabel = label;
+        b.run = run;
+        return b;
+      });
+      groups[side].append(...(side === 'trail' ? buttons.reverse() : buttons));
+      groups[side].main = side === 'trail' ? buttons[buttons.length - 1] : buttons[0];
+    }
+    li.append(groups.lead, groups.trail, face);
+  };
+
+  const width = side => groups[side].children.length * SLOT;
+  const isFull = at => Math.abs(at) > Math.max(width(at > 0 ? 'lead' : 'trail') + 30, li.offsetWidth * .6) && width(at > 0 ? 'lead' : 'trail') > 0;
+
+  // Draws the row pulled "at" pixels, buttons growing in one after another from the edge.
+  const draw = at => {
+    x = at;
+    face.style.setProperty('--dx', at + 'px');
+    li.classList.toggle('moved', at !== 0);
+    const full = isFull(at);
+    li.classList.toggle('full', full);
+    for (const side of ['lead', 'trail']) {
+      const group = groups[side], pulled = side === 'lead' ? at : -at;
+      const buttons = side === 'trail' ? [...group.children].reverse() : [...group.children];
+      group.style.visibility = pulled > 0 ? 'visible' : 'hidden';
+      buttons.forEach((b, i) => {
+        const grown = Math.max(0, Math.min(1, (pulled - i * SLOT) / SLOT));
+        const main = b === group.main;
+        const wide = !full ? SLOT : side === 'lead' ? (main ? pulled : 0) : (main ? pulled - (buttons.length - 1) * SLOT : SLOT);
+        b.style.width = Math.max(0, wide) + 'px';
+        b.style.opacity = full && !main ? (side === 'lead' ? 0 : .35) : grown;
+        b.firstChild.style.scale = .4 + .6 * grown;
+      });
+    }
+  };
+
+  const settle = to => {
+    if (!face) return;
+    li.classList.add('settling');
+    draw(to);
+    openSwipe = to ? li : openSwipe === li ? null : openSwipe;
+  };
+  li.closeSwipe = () => settle(0);
+
+  li.addEventListener('pointerdown', e => {
+    if (e.button || !e.isPrimary) return;
+    start = { id: e.pointerId, x: e.clientX, y: e.clientY, from: x, active: false, lastX: e.clientX, time: e.timeStamp, speed: 0 };
+  });
+  li.addEventListener('pointermove', e => {
+    if (!start || e.pointerId !== start.id) return;
+    const dx = e.clientX - start.x, dy = e.clientY - start.y;
+    if (!start.active) {
+      if (Math.abs(dy) > 10) return start = null;
+      if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+      start.active = true;
+      build();
+      if (openSwipe && openSwipe !== li) openSwipe.closeSwipe();
+      li.setPointerCapture(e.pointerId);
+      li.classList.remove('settling');
+    }
+    start.speed = (e.clientX - start.lastX) / Math.max(8, e.timeStamp - start.time);
+    start.lastX = e.clientX;
+    start.time = e.timeStamp;
+    let at = start.from + dx;
+    if (at > 0 && !width('lead')) at = at * .15; // nothing on this side: just give a little
+    const was = li.classList.contains('full');
+    li.classList.toggle('snap', isFull(at) !== was);
+    draw(at);
+    if (isFull(at) !== was && navigator.vibrate) navigator.vibrate(10);
+  });
+  const lift = e => {
+    if (!start || e.pointerId !== start.id) return;
+    const { active, from, speed } = start;
+    start = null;
+    if (!active) return;
+    swallowClick();
+    li.classList.remove('snap');
+    const side = x > 0 ? 'lead' : 'trail';
+    if (e.type === 'pointercancel') return settle(from);
+    if (isFull(x)) {
+      const run = groups[side].main.run;
+      li.classList.add('settling');
+      // The row finishes its journey before the action happens.
+      if (side === 'trail') draw(-li.offsetWidth);
+      else settle(0);
+      setTimeout(() => { openSwipe = null; run(); }, 220);
+      return;
+    }
+    const opening = Math.abs(x) > width(side) / 2 || speed * (x > 0 ? 1 : -1) > .5;
+    settle(width(side) && opening && !(from && Math.abs(x) < Math.abs(from) - 20) ? (x > 0 ? 1 : -1) * width(side) : 0);
+  };
+  li.addEventListener('pointerup', lift);
+  li.addEventListener('pointercancel', lift);
+  // A tap on a row that is open only closes it.
+  li.addEventListener('click', e => {
+    if (openSwipe !== li || !face.contains(e.target)) return;
+    e.stopPropagation();
+    e.preventDefault();
+    settle(0);
+  }, true);
+}
+
+// A touch anywhere else puts an open row away, and does nothing more.
+addEventListener('pointerdown', e => {
+  if (!openSwipe || openSwipe.contains(e.target)) return;
+  if (openSwipe.isConnected) {
+    openSwipe.closeSwipe();
+    if (!e.target.closest('li.swipe')) swallowClick(600);
+  }
+  openSwipe = null;
+}, true);
 
 function noteRow(n) {
   const line = n.body.split('\n').map(s => s.trim()).find(Boolean);
@@ -1143,10 +1325,11 @@ function lift(holder, li, start, onDrop) {
   if (navigator.vibrate && start.pointerType === 'touch') navigator.vibrate(10);
 }
 
-function swallowClick() {
-  const swallow = c => { c.stopPropagation(); c.preventDefault(); };
+function swallowClick(wait) {
+  const swallow = c => { c.stopPropagation(); c.preventDefault(); done(); };
+  const done = () => removeEventListener('click', swallow, true);
   addEventListener('click', swallow, true);
-  setTimeout(() => removeEventListener('click', swallow, true));
+  setTimeout(done, wait);
 }
 
 function sortable(holder, onDrop) {
