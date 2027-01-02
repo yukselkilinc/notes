@@ -194,7 +194,7 @@ select.cell{border:0;background-color:transparent;color:var(--tint);font:inherit
 .goal .tick{width:40px;height:40px;font-size:.75rem}
 .goal .tick::before{inset:9.75px}
 .goal .open{padding:8.5px 13px 8.5px 6px;gap:8px}
-.goal b{font-size:.85rem}
+.goal b{font-size:.893rem}
 .goal small{font-size:.72rem;margin-top:1px}
 .goal .chevron{width:7px;height:7px}
 .goal .track{height:3px;margin-top:6px}
@@ -296,3 +296,5 @@ body.searching #nav{visibility:hidden}
 .add-step input,.add-step .btn{font-size:.9rem}
 /* Beside the sidebar, the New Goal sheet sits in the middle of the space left for the page */
 @media (min-width:761px){#composer{left:250px;width:min(520px,calc(100% - 270px))}}
+.dock-away{position:fixed;left:0;right:0;z-index:6}
+.dock-away,.dock-away .search-row{pointer-events:none}

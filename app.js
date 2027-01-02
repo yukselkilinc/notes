@@ -1203,11 +1203,8 @@ function comeDown() {
   document.body.classList.remove('rising');
 }
 
-let leaving = false; // the search bar is on its way out
-
 // Keeps the search bar sitting on top of the on-screen keyboard.
 function placeDock() {
-  if (leaving) return; // stay put while sliding away
   const view = window.visualViewport;
   const covered = view ? Math.max(0, document.documentElement.clientHeight - view.height - view.offsetTop) : 0;
   document.documentElement.style.setProperty('--keyboard', covered + 'px');
@@ -1273,23 +1270,24 @@ addEventListener('click', e => {
   mouse = null;
 }, true);
 
-// The keyboard drops and the search bar follows it down.
-
+// The page comes back at once, without waiting for the keyboard. Only a copy of the search
+// bar stays behind, to follow the keyboard down.
 function endSearch() {
-  if (!searching || leaving) return;
-  leaving = true;
+  if (!searching) return;
+  const row = $('dock').firstElementChild;
+  const top = row?.getBoundingClientRect().top;
   $('search')?.blur();
-  const dock = $('dock');
-  const quick = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220;
-  const slide = dock.animate([{ transform: 'none' }, { transform: `translateY(${innerHeight - dock.getBoundingClientRect().top}px)` }],
-    { duration: quick, easing: 'cubic-bezier(.4,0,.8,.6)', fill: 'forwards' });
-  slide.onfinish = () => {
-    leaving = false;
-    leaveModes();
-    render(true);
-    slide.cancel();
-    placeDock();
-  };
+  const copy = row?.cloneNode(true);
+  leaveModes();
+  render(true);
+  placeDock();
+  if (!copy || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  copy.querySelector('input').removeAttribute('id');
+  const away = el('div', { className: 'dock-away', inert: true }, copy);
+  away.style.top = top + 'px';
+  document.body.append(away);
+  away.animate([{ transform: 'none' }, { transform: `translateY(${innerHeight - top}px)` }],
+    { duration: 220, easing: 'cubic-bezier(.4,0,.8,.6)', fill: 'forwards' }).onfinish = () => away.remove();
 }
 
 const tabs = [...document.querySelectorAll('[data-go]')];
