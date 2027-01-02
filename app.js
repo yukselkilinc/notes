@@ -306,7 +306,7 @@ function searchRow(label, draw) {
 }
 
 function achievedStrip(count, draw) {
-  if (!searching || !count) return null;
+  if (!searching) return null;
   const toggle = button(hideAchieved ? 'Show' : 'Hide', () => { hideAchieved = !hideAchieved; draw(); }, '');
   toggle.onmousedown = e => e.preventDefault(); // keeps the keyboard up
   return el('div', { className: 'found-done' }, el('span', { textContent: `${count} Achieved` }), toggle);
@@ -709,7 +709,7 @@ function folderView(id) {
     });
     const none = shown.length || achieved.length ? null : query ? emptyState('No Results', 'Try a different word.')
       : emptyState(goal ? 'No Goals Here' : 'No Notes Here', `Tap + to create one, or add an existing ${kind} below.`);
-    content.replaceChildren(...[achievedStrip(achieved.length, draw), none, holder, searching && hideAchieved ? null : group('Achieved', achieved, 'done', true)].filter(Boolean));
+    content.replaceChildren(...[goal ? achievedStrip(achieved.length, draw) : null, none, holder, searching && hideAchieved ? null : group('Achieved', achieved, 'done', true)].filter(Boolean));
   };
   draw();
   const others = (goal ? goals().filter(n => !n.done).sort(byDate) : notes().sort(byNote)).filter(n => n.folder !== id);
@@ -780,10 +780,11 @@ function goalsView() {
     const all = (searching ? [...open.sort(byDate), ...achieved] : goalTab === 'done' ? achieved : open.sort(byDate)).filter(matches);
     let parts;
     if (!every.length) parts = [welcome()];
-    else if (!all.length) parts = [query ? emptyState('No Results', 'Try a different word.') : goalTab === 'done' ? emptyState('Nothing Achieved Yet', 'Goals you tick off will appear here.') : emptyState('All Done', 'Ready for the next one?', button('New Goal', composeGoal, 'btn solid'))];
+    else if (!all.length && !searching) parts = [query ? emptyState('No Results', 'Try a different word.') : goalTab === 'done' ? emptyState('Nothing Achieved Yet', 'Goals you tick off will appear here.') : emptyState('All Done', 'Ready for the next one?', button('New Goal', composeGoal, 'btn solid'))];
     else if (searching) {
       const shown = hideAchieved ? all.filter(n => !n.done) : all;
-      parts = [achievedStrip(all.filter(n => n.done).length, draw), shown.length ? group('Results', shown, 'done') : null];
+      parts = [achievedStrip(all.filter(n => n.done).length, draw),
+        shown.length ? group('Results', shown, 'done') : all.length ? null : emptyState('No Results', 'Try a different word.')];
     } else if (goalTab === 'done') parts = [group('Achieved', all, 'done')];
     else {
       const holder = el('div', { className: 'dated' }, datedGroups(all));
