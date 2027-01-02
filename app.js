@@ -17,6 +17,7 @@ let editing = false;
 let searching = false;
 let hideAchieved = false;
 const selected = new Set();
+const VERSION = 26; // matches the cache name in sw.js
 const PIN_LIMIT = 5;
 
 function clean(n) {
@@ -254,7 +255,7 @@ const emptyState = (title, text, action) => el('div', { className: 'empty' }, el
 // A search field like iOS's own: dictation while empty, a clear button once there is text.
 function searchBox(label, draw) {
   const input = el('input', { type: 'search', id: 'search', placeholder: 'Search', ariaLabel: label, value: query, enterKeyHint: 'search', autocomplete: 'off',
-    oninput: e => { query = e.target.value.trim().toLowerCase(); draw(); $('main').scrollTop = 0; },
+    oninput: e => { query = e.target.value.trim().toLowerCase(); document.body.classList.toggle('typed', !!query); draw(); $('main').scrollTop = 0; },
     onkeydown: e => { if (e.key === 'Enter') e.target.blur(); },
     onfocus: holdHigh });
   const write = text => { input.value = text; input.dispatchEvent(new Event('input')); };
@@ -310,6 +311,46 @@ function achievedStrip(count, draw) {
   const toggle = button(hideAchieved ? 'Show' : 'Hide', () => { hideAchieved = !hideAchieved; draw(); }, '');
   toggle.onmousedown = e => e.preventDefault(); // keeps the keyboard up
   return el('div', { className: 'found-done' }, el('span', { textContent: `${count} Achieved` }), toggle);
+}
+
+const REMOVE_AFTER = 2000;
+const removing = new Map(); // step -> what happens when its time is up
+
+// The x waits two seconds, drawing a ring around itself; pressing it again keeps the step.
+function stepRemover(id, step, gone) {
+  const x = button('', () => {
+    const pending = removing.get(step);
+    if (pending) {
+      clearTimeout(pending.timer);
+      removing.delete(step);
+    } else {
+      const next = { since: performance.now(), gone };
+      next.timer = setTimeout(() => {
+        removing.delete(step);
+        const goal = get(id), at = goal?.steps.indexOf(step) ?? -1;
+        if (at < 0) return;
+        goal.steps.splice(at, 1);
+        goal.updated = Date.now();
+        save();
+        next.gone();
+      }, REMOVE_AFTER);
+      removing.set(step, next);
+    }
+    show();
+  }, 'step-remove');
+  x.innerHTML = '<svg class="ring" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="13" pathLength="100"/></svg>';
+  x.append(icon('close'));
+  const show = () => {
+    const pending = removing.get(step);
+    x.classList.toggle('waiting', !!pending);
+    x.ariaLabel = x.title = pending ? 'Keep step' : 'Remove step';
+    // A redrawn row picks the ring up where it had got to.
+    if (pending) x.style.setProperty('--since', `${pending.since - performance.now()}ms`);
+  };
+  const pending = removing.get(step);
+  if (pending) pending.gone = gone;
+  show();
+  return x;
 }
 
 const matches = n => !query || [n.title, n.body, ...n.steps.map(s => s.text)].join(' ').toLowerCase().includes(query);
@@ -634,15 +675,11 @@ function dropGoal(li, list) {
     if (!n.focus && !setFocus(n, true)) return render(true);
   } else n.focus = 0;
   if (to === 'none') n.deadline = '';
-  else if (to === 'pinned' || to === 'week') {
+  else if (to === 'week') {
+    // The date of the goal it was put above; at the end of the week, of the one before it.
     const beside = other => other && get(other.dataset.id).deadline;
-    const above = beside(li.previousElementSibling);
-    const below = beside(li.nextElementSibling);
-    if (to === 'week' && !thisWeek(n.deadline)) n.deadline = above || below || iso(new Date());
-    const value = d => d || '9999';
-    if (li.previousElementSibling && value(n.deadline) < value(above)) n.deadline = above;
-    if (li.nextElementSibling && value(n.deadline) > value(below)) n.deadline = below;
-  } else n.deadline = to;
+    n.deadline = beside(li.nextElementSibling) || beside(li.previousElementSibling) || (thisWeek(n.deadline) ? n.deadline : iso(new Date()));
+  } else if (to !== 'pinned') n.deadline = to; // pinning leaves the date alone
   const now = Date.now();
   document.querySelectorAll('.dated li[data-id]').forEach((row, i) => get(row.dataset.id).rank = now - i);
   n.updated = now;
@@ -868,16 +905,28 @@ function itemView(id) {
     const steps = el('ul', { className: 'cells steps' });
     const summary = el('p', { className: 'footnote' });
     const track = el('div');
+    const drawSummary = () => {
+      const p = progress(get(id));
+      summary.textContent = p.total ? `${p.done} of ${p.total} done` : 'Break your goal into small actions.';
+      track.replaceChildren(p.total ? bar(p.pct) : '');
+    };
     const drawSteps = () => {
       const g = get(id);
       steps.replaceChildren(...g.steps.map((s, i) => {
-        const box = el('input', { type: 'checkbox', checked: s.done, ariaLabel: 'Step done', onchange: () => { get(id).steps[i].done = box.checked; commit(); drawSteps(); steps.children[i].firstChild.focus(); } });
-        const text = el('input', { type: 'text', value: s.text, ariaLabel: 'Step', oninput: () => { get(id).steps[i].text = text.value; commit(); }, onkeydown: e => { if (e.key === 'Enter') stepInput.focus(); } });
-        return el('li', { className: s.done ? 'done' : '' }, box, text, Object.assign(button('✕', () => { get(id).steps.splice(i, 1); commit(); drawSteps(); }, 'btn ghost'), { ariaLabel: 'Remove step', title: 'Remove step' }));
+        const box = el('input', { type: 'checkbox', checked: s.done, ariaLabel: 'Step done', onchange: () => { s.done = box.checked; commit(); drawSteps(); steps.children[i].firstChild.focus(); } });
+        const text = el('input', { type: 'text', value: s.text, size: 1, ariaLabel: 'Step', oninput: () => {
+          s.text = field.dataset.value = text.value;
+          commit();
+          if (text.selectionStart === text.value.length) field.parentNode.scrollLeft = field.parentNode.scrollWidth;
+        }, onkeydown: e => { if (e.key === 'Enter') stepInput.focus(); } });
+        // The field is as wide as its words, inside a strip that scrolls sideways.
+        const field = el('span', {}, text);
+        field.dataset.value = s.text;
+        const remove = stepRemover(id, s, () => { li.remove(); drawSummary(); });
+        const li = el('li', { className: s.done ? 'done' : '' }, box, el('div', { className: 'step-text' }, field), remove);
+        return li;
       }));
-      const p = progress(g);
-      summary.textContent = p.total ? `${p.done} of ${p.total} done` : 'Break your goal into small actions.';
-      track.replaceChildren(p.total ? bar(p.pct) : '');
+      drawSummary();
     };
     const stepInput = el('input', { placeholder: 'Add a Step', ariaLabel: 'New step', enterKeyHint: 'done' });
     const addStep = el('form', { className: 'cell add', onsubmit: e => {
@@ -932,6 +981,7 @@ function settingsView() {
       button('Restore', () => { get(n.id).deleted = 0; save(); render(true); }, 'btn plain'),
       button('Delete', () => { if (!confirm(`Delete “${n.title || 'Untitled'}” forever?`)) return; state.notes = state.notes.filter(x => x.id !== n.id); save(); render(true); }, 'btn plain danger'))))
       : footnote('The trash is empty.')),
+    footnote(`Version ${VERSION}`),
     keys
   ];
 }
@@ -954,6 +1004,7 @@ function render(keepScroll) {
   $('page').replaceChildren(...parts.filter(p => !has(p, 'topbar') && !has(p, 'search-row')));
   const wasSearching = document.body.classList.contains('searching');
   document.body.classList.toggle('searching', searching);
+  document.body.classList.toggle('typed', searching && !!query);
   if (wasSearching && !searching) window.scrollTo(0, 0);
   $('page').className = view;
   for (const t of $('page').querySelectorAll('textarea')) autosize(t);
@@ -1057,7 +1108,7 @@ function lift(holder, li, start, onDrop) {
     cancelAnimationFrame(frame);
     lifted = null;
     const list = gap.parentNode;
-    const moved = keep && (list !== from || gap.nextElementSibling !== li);
+    const moved = keep && (list !== from || gap.nextElementSibling !== li && gap.previousElementSibling !== li);
     if (moved) list.insertBefore(li, gap);
     gap.remove();
     ghost.remove();
@@ -1172,15 +1223,55 @@ function placeDock() {
 placeDock();
 if (window.visualViewport) for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, placeDock);
 
-// While searching, nothing scrolls and holding a finger down does nothing. A quick tap
-// anywhere but the search bar ends the search, without opening what was under it.
+// While searching, a quick tap is the only thing the page answers: holding or dragging a
+// finger does nothing at all. With the field empty any tap ends the search; once something
+// is typed, a tap on a found item opens it. The search bar and "Hide" keep working.
 const QUICK = 300; // ms; any longer is a hold
-// The touch that starts a search (on the menu) mustn't count as one that ends it.
-let began = false, pressedAt = 0, touched = null, swiped = false;
-addEventListener('pointerdown', e => { began = searching; pressedAt = e.timeStamp; }, true);
-const held = e => began && searching && !e.target.closest?.('#dock, #toast');
-const isTap = e => !swiped && e.timeStamp - pressedAt < QUICK;
-const toggles = e => e.target.closest?.('.found-done button'); // "Hide" works with a tap too
+const ownTouch = e => e.target.closest?.('#dock, #toast');
+
+function tapped(target) {
+  const use = target.closest?.('.found-done button') || query && target.closest?.('#page li[data-name] .open');
+  if (use) use.click();
+  else endSearch();
+}
+
+let finger = null;
+addEventListener('touchstart', e => {
+  finger = null;
+  if (!searching || ownTouch(e)) return;
+  e.preventDefault(); // from here the browser won't scroll, highlight, long-press or click
+  const [t] = e.changedTouches;
+  if (e.touches.length === 1) finger = { id: t.identifier, x: t.clientX, y: t.clientY, at: e.timeStamp, moved: false };
+}, { passive: false });
+addEventListener('touchmove', e => {
+  if (!searching) return;
+  e.preventDefault();
+  const t = finger && [...e.changedTouches].find(t => t.identifier === finger.id);
+  if (t && Math.hypot(t.clientX - finger.x, t.clientY - finger.y) > 10) finger.moved = true;
+}, { passive: false });
+addEventListener('touchend', e => {
+  if (!finger || ![...e.changedTouches].some(t => t.identifier === finger.id)) return;
+  const { at, moved } = finger;
+  finger = null;
+  e.preventDefault();
+  if (searching && !moved && e.timeStamp - at < QUICK) tapped(e.target);
+}, { passive: false });
+addEventListener('touchcancel', () => { finger = null; });
+addEventListener('wheel', e => { if (searching) e.preventDefault(); }, { passive: false });
+
+// The same rules for a mouse.
+let mouse = null;
+addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse') mouse = searching && !ownTouch(e) ? { x: e.clientX, y: e.clientY, at: e.timeStamp } : null;
+}, true);
+addEventListener('mousedown', e => { if (searching && !ownTouch(e)) e.preventDefault(); });
+addEventListener('click', e => {
+  if (!e.detail || !mouse || !searching || ownTouch(e)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.timeStamp - mouse.at < QUICK && Math.hypot(e.clientX - mouse.x, e.clientY - mouse.y) <= 10) tapped(e.target);
+  mouse = null;
+}, true);
 
 // The keyboard drops and the search bar follows it down.
 
@@ -1200,26 +1291,6 @@ function endSearch() {
     placeDock();
   };
 }
-
-addEventListener('touchstart', e => { touched = e.touches[0]; swiped = false; }, { passive: true });
-addEventListener('touchmove', e => {
-  if (!searching) return;
-  const t = e.touches[0];
-  if (touched && Math.hypot(t.clientX - touched.clientX, t.clientY - touched.clientY) > 10) swiped = true;
-  e.preventDefault();
-}, { passive: false });
-addEventListener('wheel', e => { if (searching) e.preventDefault(); }, { passive: false });
-for (const type of ['touchend', 'mousedown']) addEventListener(type, e => {
-  if (!held(e) || (toggles(e) && (type === 'mousedown' || isTap(e)))) return;
-  e.preventDefault(); // keeps the keyboard up, and stops a click reaching anything
-  if (type === 'touchend' && isTap(e)) endSearch();
-}, { passive: false });
-addEventListener('click', e => {
-  if (!e.detail || !held(e) || (toggles(e) && isTap(e))) return;
-  e.preventDefault();
-  e.stopPropagation();
-  if (isTap(e)) endSearch();
-}, true);
 
 const tabs = [...document.querySelectorAll('[data-go]')];
 let drag = null;
@@ -1286,8 +1357,27 @@ function download(name, content, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// A short fingerprint of a text (cyrb53).
+function hash(text) {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 2654435761);
+    b = Math.imul(b ^ c, 1597334677);
+  }
+  a = Math.imul(a ^ a >>> 16, 2246822507) ^ Math.imul(b ^ b >>> 13, 3266489909);
+  b = Math.imul(b ^ b >>> 16, 2246822507) ^ Math.imul(a ^ a >>> 13, 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(16).padStart(14, '0');
+}
+
 function exportAll() {
-  download(`horizon-backup-${iso(new Date())}.json`, JSON.stringify({ notes: state.notes.filter(n => !isEmpty(n)), folders: state.folders }, null, 2), 'application/json');
+  // The name comes only from what is inside: identical backups share it, any change gives a new one.
+  const notes = state.notes.filter(n => !isEmpty(n)).sort((a, b) => a.id.localeCompare(b.id));
+  const sortKeys = (key, value) => value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]])) : value;
+  const content = JSON.stringify({ notes, folders: state.folders }, sortKeys, 2);
+  const changed = Math.max(0, ...notes.map(n => n.updated || 0));
+  download(`horizon-backup-${changed ? iso(new Date(changed)) + '-' : ''}${hash(content)}.json`, content, 'application/json');
 }
 
 async function share(n) {
@@ -1373,3 +1463,5 @@ requestAnimationFrame(() => $('nav').classList.add('ready'));
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+if (/iPhone|iPad|iPod/.test(navigator.userAgent)) document.querySelector('meta[name=viewport]').content += ', maximum-scale=1';
