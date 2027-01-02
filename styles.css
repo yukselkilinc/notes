@@ -1,5 +1,5 @@
-:root{--bg:#f2f2f7;--cell:#fff;--fg:#000;--mute:#636366;--sep:rgba(60,60,67,.2);--fill:rgba(118,118,128,.14);--tint:#0071eb;--on-tint:#fff;--red:#d70015;--orange:#b25000;--green:#34c759;--glass:rgba(255,255,255,.68);--edge:rgba(255,255,255,.9);--thumb:#fff;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Segoe UI",Roboto,sans-serif;color-scheme:light}
-:root[data-theme=dark]{--bg:#000;--cell:#1c1c1e;--fg:#fff;--mute:#a1a1a8;--sep:rgba(84,84,88,.6);--fill:rgba(118,118,128,.28);--tint:#3395ff;--on-tint:#fff;--red:#ff6961;--orange:#ffb340;--green:#30d158;--glass:rgba(44,44,46,.68);--edge:rgba(255,255,255,.14);--thumb:#636366;color-scheme:dark}
+:root{--bg:#f2f2f7;--cell:#fff;--fg:#000;--mute:#636366;--sep:rgba(60,60,67,.2);--fill:rgba(118,118,128,.14);--tint:#0071eb;--on-tint:#fff;--red:#d70015;--orange:#b25000;--green:#34c759;--glass:rgba(255,255,255,.68);--navglass:rgba(255,255,255,.28);--edge:rgba(255,255,255,.9);--thumb:#fff;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Segoe UI",Roboto,sans-serif;color-scheme:light}
+:root[data-theme=dark]{--bg:#000;--cell:#1c1c1e;--fg:#fff;--mute:#a1a1a8;--sep:rgba(84,84,88,.6);--fill:rgba(118,118,128,.28);--tint:#3395ff;--on-tint:#fff;--red:#ff6961;--orange:#ffb340;--green:#30d158;--glass:rgba(44,44,46,.68);--navglass:rgba(44,44,46,.28);--edge:rgba(255,255,255,.14);--thumb:#636366;color-scheme:dark}
 *{box-sizing:border-box;margin:0;padding:0}
 [hidden]{display:none!important}
 html{font-size:17px}
@@ -18,6 +18,7 @@ svg{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-l
 /* Liquid Glass: navigation layer only */
 #nav,#toast{background:var(--glass);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);border:.5px solid var(--edge);box-shadow:0 6px 24px rgba(0,0,0,.12)}
 #nav{position:relative;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#nav{background:var(--navglass);-webkit-backdrop-filter:blur(12px) saturate(1.8);backdrop-filter:blur(12px) saturate(1.8)}
 #pill{position:absolute;left:0;top:0;border-radius:30px;background:var(--fill);pointer-events:none}
 #nav.ready #pill{transition:transform .35s cubic-bezier(.3,1.25,.5,1)}
 #nav.dragging{cursor:grabbing}
@@ -169,12 +170,53 @@ dialog[open]{animation:sheet-up .35s cubic-bezier(.2,.8,.2,1)}
 /* Folders */
 .row.folder .open{padding-left:8px}
 .tally{color:var(--mute)}
-.row:has(>.grip) .open{padding-right:4px}
 .grip{width:44px;height:44px;flex:none;display:grid;place-items:center;margin-right:4px;color:var(--mute);cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .grip svg{width:22px;height:22px}
-.row.lifted{background-color:var(--fill);background-image:none}
 .group>.cells+.cells{margin-top:10px}
 .picker{min-height:36px;max-width:60%;padding:4px 12px;border:0;border-radius:18px;background:var(--fill);color:var(--fg);font:inherit;-webkit-appearance:none;appearance:none;text-align:center;text-overflow:ellipsis;cursor:pointer}
 select.cell{border:0;background-color:transparent;color:var(--tint);font:inherit;-webkit-appearance:none;appearance:none;cursor:pointer}
 #page.folder h1{overflow-wrap:anywhere}
 #page.folder{padding-bottom:calc(120px + env(safe-area-inset-bottom))}
+
+/* Smaller goal rows */
+.row.goal{min-height:51px;padding-left:6px}
+.goal .tick{width:40px;height:40px;font-size:.75rem}
+.goal .tick::before{inset:9.75px}
+.goal .open{padding:8.5px 13px 8.5px 6px;gap:8px}
+.goal b{font-size:.85rem}
+.goal small{font-size:.72rem;margin-top:1px}
+.goal .chevron{width:7px;height:7px}
+.goal .track{height:3px;margin-top:6px}
+.prio{color:var(--tint);font-weight:700}
+
+/* Notes: one line each */
+.note b,.note small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Top bar, drawer, search */
+.tools{display:flex;gap:10px;align-items:center}
+.round.more svg{stroke-width:3.2}
+.round.danger{color:var(--red)}
+.pill{min-height:44px;padding:0 20px;border-radius:22px;background:var(--tint);color:var(--on-tint);font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,.14)}
+#drawer{margin:auto auto 0;width:min(520px,100%);max-width:100%;height:fit-content;max-height:80dvh;border-radius:30px 30px 0 0;padding:24px 16px calc(20px + env(safe-area-inset-bottom))}
+#drawer::before{content:"";position:absolute;top:9px;left:50%;width:36px;height:5px;margin-left:-18px;border-radius:3px;background:var(--sep)}
+#drawer .cell{gap:14px}
+#drawer svg{width:22px;height:22px}
+.search-row{display:flex;gap:6px;margin-bottom:12px}
+.search-row input{flex:1;min-width:0}
+
+/* Edit mode */
+.priority .seg{width:auto;flex:0 1 220px}
+.tick.select[aria-pressed=false]{color:transparent}
+.tick.select[aria-pressed=false]::before{background:none;border-color:var(--mute)}
+.tick.select[aria-pressed=true]{color:var(--on-tint)}
+.tick.select[aria-pressed=true]::before{background:var(--tint);border-color:var(--tint)}
+.row.movable{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.row.note .tick{margin-right:0}
+.row.away{display:none}
+.gap{background:var(--fill)}
+ul.drop:empty{min-height:44px;border:1.5px dashed var(--sep);background:none;display:grid;place-items:center}
+ul.drop[data-group=pinned]:empty::after{content:"Drag here to pin";color:var(--mute);font-size:.8rem}
+ul.drop[data-group=none]:empty::after{content:"Drag here to remove the date";color:var(--mute);font-size:.8rem}
+.row.ghost{position:fixed;z-index:10;margin:0;list-style:none;background:var(--cell);border-radius:18px;box-shadow:0 14px 34px rgba(0,0,0,.28);pointer-events:none;transform:scale(1.04);transition:box-shadow .2s;animation:lift .18s ease-out}
+.row.ghost.landing{transition:transform .18s cubic-bezier(.2,.8,.2,1),box-shadow .18s;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+@keyframes lift{from{scale:.96;box-shadow:none}}
