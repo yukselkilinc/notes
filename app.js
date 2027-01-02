@@ -155,6 +155,7 @@ const ICONS = {
   plus: 'M12 5v14M5 12h14',
   back: 'M15 5l-7 7 7 7',
   close: 'M6 6l12 12M18 6L6 18',
+  mic: 'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
   pencil: 'M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3',
@@ -249,9 +250,53 @@ function newNote() {
 const topbar = (...kids) => el('div', { className: 'topbar' }, kids);
 const heading = (text, intro) => el('header', { className: 'head' }, el('h1', { textContent: text }), el('p', { textContent: intro }));
 const emptyState = (title, text, action) => el('div', { className: 'empty' }, el('h2', { textContent: title }), text && el('p', { textContent: text }), action);
+// A search field like iOS's own: dictation while empty, a clear button once there is text.
 function searchBox(label, draw) {
-  return el('input', { type: 'search', id: 'search', placeholder: label, ariaLabel: label, value: query, oninput: e => { query = e.target.value.trim().toLowerCase(); document.body.classList.toggle('typed', !!query); draw(); },
-    onpointerdown: e => e.target.animate([{ scale: 1 }, { scale: 1.03 }, { scale: 1 }], { duration: 260, easing: 'ease-out' }) });
+  const input = el('input', { type: 'search', id: 'search', placeholder: 'Search', ariaLabel: label, value: query, enterKeyHint: 'search', autocomplete: 'off',
+    oninput: e => { query = e.target.value.trim().toLowerCase(); document.body.classList.toggle('typed', !!query); draw(); },
+    onkeydown: e => { if (e.key === 'Enter') e.target.blur(); } });
+  const write = text => { input.value = text; input.dispatchEvent(new Event('input')); };
+  const clear = button('', () => { write(''); input.focus(); }, 'clear');
+  clear.ariaLabel = 'Clear text';
+  const field = el('div', { className: 'search-field',
+    onpointerdown: () => field.animate([{ scale: 1 }, { scale: 1.03 }, { scale: 1 }], { duration: 260, easing: 'ease-out' }) }, input, clear);
+  const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (Speech) {
+    const mic = iconButton('mic', 'Dictate', () => dictate(Speech, mic, write));
+    mic.className = 'mic';
+    field.append(mic);
+  }
+  // Neither button may take focus, or the keyboard would drop.
+  for (const b of field.querySelectorAll('button')) b.onmousedown = e => e.preventDefault();
+  return field;
+}
+
+let listening = null;
+
+function stopDictation() {
+  listening?.abort();
+  listening = null;
+}
+
+function dictate(Speech, mic, write) {
+  if (listening) return listening.stop();
+  const session = listening = new Speech();
+  const unavailable = () => toast('Dictation isn’t available here. Use the microphone on your keyboard.');
+  session.lang = navigator.language;
+  session.interimResults = true;
+  session.onresult = e => write([...e.results].map(r => r[0].transcript).join('').replace(/\.$/, ''));
+  session.onerror = e => { if (e.error !== 'aborted' && e.error !== 'no-speech') unavailable(); };
+  session.onend = () => {
+    mic.classList.remove('on');
+    if (listening === session) listening = null;
+  };
+  try {
+    session.start();
+    mic.classList.add('on');
+  } catch {
+    listening = null;
+    unavailable();
+  }
 }
 
 function searchRow(label, draw) {
@@ -292,6 +337,7 @@ function createFolder(kind) {
 }
 
 function leaveModes() {
+  stopDictation();
   editing = false;
   searching = false;
   query = '';
@@ -326,11 +372,16 @@ function openDrawer(kind, anchor) {
   d.classList.remove('closing');
   jelly.rest();
   Object.assign(d.style, { top: at.top + 'px', right: document.documentElement.clientWidth - at.right + 'px' });
+  d.openedAt = performance.now();
   d.showModal();
   d.focus();
 }
 
+// A moment after opening before anything can be chosen, so the tap on "…" can't also hit Edit.
+const settled = () => performance.now() - $('drawer').openedAt > 300;
+
 function pick(item) {
+  if (!settled()) return;
   $('drawer').close();
   item.run();
 }
@@ -398,7 +449,7 @@ function glideLens(e) {
 addEventListener('pointermove', e => {
   if (!press || e.pointerId !== press.id) return;
   if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) press.moved = true;
-  if (!press.moved || press.away) return;
+  if (!press.moved || press.away || !settled()) return;
   const vy = (e.clientY - press.lastY) / Math.max(8, e.timeStamp - press.time);
   press.lastY = e.clientY;
   press.time = e.timeStamp;
@@ -414,7 +465,7 @@ function liftMenu(e) {
   if (e.type === 'pointerup') {
     // Elsewhere: a tap closes the menu, a finger that wandered leaves it open.
     if (away) run = moved ? null : closeDrawer;
-    else if (item && (moved || !opening)) run = () => pick(item);
+    else if (item && settled() && (moved || !opening)) run = () => pick(item);
   }
   if (!item || !run) { $('lens')?.classList.remove('on'); for (const b of d.querySelectorAll('.cell')) b.classList.remove('hot'); }
   // A finger finishes in "touchend", which iOS needs in order to raise the keyboard.
