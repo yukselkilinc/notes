@@ -302,7 +302,7 @@ function dictate(Speech, mic, write) {
 }
 
 function searchRow(label, draw) {
-  return el('div', { className: 'search-row' }, searchBox(label, draw), iconButton('close', 'Cancel search', () => { leaveModes(); render(true); }));
+  return el('div', { className: 'search-row' }, searchBox(label, draw), iconButton('close', 'Cancel search', () => endSearch()));
 }
 
 function achievedStrip(count, draw) {
@@ -1152,8 +1152,11 @@ function comeDown() {
   document.body.classList.remove('rising');
 }
 
+let leaving = false; // the search bar is on its way out
+
 // Keeps the search bar sitting on top of the on-screen keyboard.
 function placeDock() {
+  if (leaving) return; // stay put while sliding away
   const view = window.visualViewport;
   const covered = view ? Math.max(0, document.documentElement.clientHeight - view.height - view.offsetTop) : 0;
   document.documentElement.style.setProperty('--keyboard', covered + 'px');
@@ -1169,15 +1172,35 @@ function placeDock() {
 placeDock();
 if (window.visualViewport) for (const type of ['resize', 'scroll']) visualViewport.addEventListener(type, placeDock);
 
-// While searching, nothing scrolls. A tap on a found item opens it; any other touch,
-// apart from the search bar and "Hide", ends the search.
+// While searching, nothing scrolls and holding a finger down does nothing. A quick tap
+// anywhere but the search bar ends the search, without opening what was under it.
+const QUICK = 300; // ms; any longer is a hold
 // The touch that starts a search (on the menu) mustn't count as one that ends it.
-let began = false;
-addEventListener('pointerdown', () => began = searching, true);
+let began = false, pressedAt = 0, touched = null, swiped = false;
+addEventListener('pointerdown', e => { began = searching; pressedAt = e.timeStamp; }, true);
 const held = e => began && searching && !e.target.closest?.('#dock, #toast');
-const found = e => e.target.closest?.('#page li[data-name] .open, .found-done button');
-const endSearch = () => { leaveModes(); render(true); };
-let touched = null, swiped = false;
+const isTap = e => !swiped && e.timeStamp - pressedAt < QUICK;
+const toggles = e => e.target.closest?.('.found-done button'); // "Hide" works with a tap too
+
+// The keyboard drops and the search bar follows it down.
+
+function endSearch() {
+  if (!searching || leaving) return;
+  leaving = true;
+  $('search')?.blur();
+  const dock = $('dock');
+  const quick = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220;
+  const slide = dock.animate([{ transform: 'none' }, { transform: `translateY(${innerHeight - dock.getBoundingClientRect().top}px)` }],
+    { duration: quick, easing: 'cubic-bezier(.4,0,.8,.6)', fill: 'forwards' });
+  slide.onfinish = () => {
+    leaving = false;
+    leaveModes();
+    render(true);
+    slide.cancel();
+    placeDock();
+  };
+}
+
 addEventListener('touchstart', e => { touched = e.touches[0]; swiped = false; }, { passive: true });
 addEventListener('touchmove', e => {
   if (!searching) return;
@@ -1185,21 +1208,17 @@ addEventListener('touchmove', e => {
   if (touched && Math.hypot(t.clientX - touched.clientX, t.clientY - touched.clientY) > 10) swiped = true;
   e.preventDefault();
 }, { passive: false });
-addEventListener('wheel', e => {
-  if (!searching) return;
-  e.preventDefault();
-  if (!e.target.closest?.('#dock, #toast')) endSearch();
-}, { passive: false });
+addEventListener('wheel', e => { if (searching) e.preventDefault(); }, { passive: false });
 for (const type of ['touchend', 'mousedown']) addEventListener(type, e => {
-  if (!held(e) || (found(e) && !(type === 'touchend' && swiped))) return; // a swipe opens nothing
-  e.preventDefault(); // no second click on whatever the closing search uncovers
-  if (type === 'touchend') endSearch();
+  if (!held(e) || (toggles(e) && (type === 'mousedown' || isTap(e)))) return;
+  e.preventDefault(); // keeps the keyboard up, and stops a click reaching anything
+  if (type === 'touchend' && isTap(e)) endSearch();
 }, { passive: false });
 addEventListener('click', e => {
-  if (!e.detail || !held(e) || found(e)) return;
+  if (!e.detail || !held(e) || (toggles(e) && isTap(e))) return;
   e.preventDefault();
   e.stopPropagation();
-  endSearch();
+  if (isTap(e)) endSearch();
 }, true);
 
 const tabs = [...document.querySelectorAll('[data-go]')];
